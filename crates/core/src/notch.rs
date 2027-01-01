@@ -1,0 +1,821 @@
+//! What the notch shows and when. No drawing and no Windows here.
+//!
+//! Nothing runs by itself. Report what happened with the time it happened, and sleep until
+//! `next_wake`, then call `tick`. Every call returns true when the picture has to change.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use crate::private::Private;
+
+/// How long things take. The defaults are meant to stay out of the way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rules {
+    pub message_for: Duration,
+    pub song_for: Duration,
+    /// New messages keep their pop-up alive, but never longer than this in total.
+    pub longest: Duration,
+    /// A song has to stay this long before it is shown, so quick skips only show the last one.
+    pub song_settle: Duration,
+    /// The cursor has to rest this long before the notch opens. Passing through does nothing.
+    pub hover_open: Duration,
+    /// How long the cursor may leave an open notch before it closes.
+    pub leave_close: Duration,
+    /// A pop-up stays at least this long after the cursor leaves it.
+    pub leave_popup: Duration,
+    /// A message that could not be shown within this time is not news any more.
+    pub stale_after: Duration,
+    /// More waiting chats than this and the oldest is dropped.
+    pub most_waiting: usize,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            message_for: Duration::from_secs(5),
+            song_for: Duration::from_secs(3),
+            longest: Duration::from_secs(12),
+            song_settle: Duration::from_millis(400),
+            hover_open: Duration::from_millis(350),
+            leave_close: Duration::from_millis(400),
+            leave_popup: Duration::from_secs(1),
+            stale_after: Duration::from_secs(20),
+            most_waiting: 3,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    /// The app it came from, such as Discord.
+    pub app: String,
+    /// Who or where it is from. Messages with the same app and chat share one pop-up.
+    pub chat: Private,
+    pub text: Private,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Song {
+    pub title: Private,
+    pub artist: Private,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Popup {
+    /// The newest message of a chat, and how many arrived for this pop-up.
+    Message {
+        message: Message,
+        count: u32,
+    },
+    Song(Song),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum View<'a> {
+    /// Resting. Only the clock.
+    Clock,
+    Popup(&'a Popup),
+    /// The quick settings are open.
+    Expanded,
+    /// Nothing at all, because something is fullscreen.
+    Hidden,
+}
+
+enum Now {
+    Clock,
+    Popup {
+        popup: Popup,
+        since: Instant,
+        until: Instant,
+    },
+    /// Pinned means it was clicked, so it stays open when the cursor leaves.
+    Expanded {
+        pinned: bool,
+        close_at: Option<Instant>,
+    },
+}
+
+struct Waiting {
+    message: Message,
+    count: u32,
+    since: Instant,
+}
+
+pub struct Notch {
+    rules: Rules,
+    now: Now,
+    waiting: VecDeque<Waiting>,
+    /// The song he already knows about. `None` until the first report after starting.
+    known: Option<Option<Song>>,
+    settling: Option<(Song, Instant)>,
+    hovered: bool,
+    open_at: Option<Instant>,
+    fullscreen: bool,
+    do_not_disturb: bool,
+    /// Goes up whenever the picture changes.
+    version: u64,
+}
+
+impl Notch {
+    pub fn new(rules: Rules) -> Self {
+        Self {
+            rules,
+            now: Now::Clock,
+            waiting: VecDeque::new(),
+            known: None,
+            settling: None,
+            hovered: false,
+            open_at: None,
+            fullscreen: false,
+            do_not_disturb: false,
+            version: 0,
+        }
+    }
+
+    pub fn view(&self) -> View<'_> {
+        match &self.now {
+            _ if self.fullscreen => View::Hidden,
+            Now::Clock => View::Clock,
+            Now::Popup { popup, .. } => View::Popup(popup),
+            Now::Expanded { .. } => View::Expanded,
+        }
+    }
+
+    /// When to call `tick`, or `None` to sleep until something happens. The minute changing on
+    /// the clock is not included.
+    pub fn next_wake(&self) -> Option<Instant> {
+        let shown = match &self.now {
+            Now::Popup { until, .. } if !self.hovered => Some(*until),
+            Now::Expanded { close_at, .. } => *close_at,
+            _ => None,
+        };
+        let settled = self.settling.as_ref().map(|(_, at)| *at);
+        [shown, settled, self.open_at].into_iter().flatten().min()
+    }
+
+    pub fn tick(&mut self, now: Instant) -> bool {
+        self.change(now, |_| {})
+    }
+
+    pub fn message(&mut self, now: Instant, message: Message) -> bool {
+        self.change(now, |notch| notch.add_message(now, message))
+    }
+
+    /// Call for every media change, also for pausing and for nothing playing. Only a song that is
+    /// new to him and really playing is shown. The first call only says what was already on.
+    pub fn now_playing(&mut self, now: Instant, song: Option<Song>, playing: bool) -> bool {
+        self.change(now, |notch| notch.add_song(now, song, playing))
+    }
+
+    pub fn cursor_entered(&mut self, now: Instant) -> bool {
+        self.change(now, |notch| {
+            if notch.fullscreen || notch.hovered {
+                return;
+            }
+            notch.hovered = true;
+            match &mut notch.now {
+                Now::Clock => notch.open_at = Some(now + notch.rules.hover_open),
+                Now::Popup { .. } => {}
+                Now::Expanded { close_at, .. } => *close_at = None,
+            }
+        })
+    }
+
+    pub fn cursor_left(&mut self, now: Instant) -> bool {
+        self.change(now, |notch| {
+            if !notch.hovered {
+                return;
+            }
+            notch.hovered = false;
+            notch.open_at = None;
+            match &mut notch.now {
+                Now::Clock => {}
+                Now::Popup { until, .. } => *until = (*until).max(now + notch.rules.leave_popup),
+                Now::Expanded { pinned: false, close_at } => *close_at = Some(now + notch.rules.leave_close),
+                Now::Expanded { .. } => {}
+            }
+        })
+    }
+
+    /// A click on the notch itself, not on a button in the quick settings. Opens it, keeps it open
+    /// if hovering opened it, and closes it if a click opened it.
+    pub fn clicked(&mut self, now: Instant) -> bool {
+        self.change(now, |notch| {
+            if notch.fullscreen {
+                return;
+            }
+            notch.open_at = None;
+            match &mut notch.now {
+                Now::Expanded { pinned: true, .. } => notch.show(Now::Clock),
+                Now::Expanded { pinned, close_at } => (*pinned, *close_at) = (true, None),
+                _ => notch.show(Now::Expanded { pinned: true, close_at: None }),
+            }
+        })
+    }
+
+    /// Back to the clock: Escape, a click somewhere else, or a click that closes a pop-up.
+    pub fn dismiss(&mut self, now: Instant) -> bool {
+        self.change(now, |notch| {
+            notch.open_at = None;
+            if !matches!(notch.now, Now::Clock) {
+                notch.show(Now::Clock);
+            }
+        })
+    }
+
+    pub fn set_fullscreen(&mut self, now: Instant, on: bool) -> bool {
+        self.change(now, |notch| {
+            if notch.fullscreen == on {
+                return;
+            }
+            notch.fullscreen = on;
+            notch.version += 1;
+            notch.hush();
+            // Windows does not always tell us that the cursor left a window that was hidden.
+            notch.hovered = false;
+            notch.open_at = None;
+            notch.now = Now::Clock;
+        })
+    }
+
+    /// No pop-ups. The clock and the quick settings keep working.
+    pub fn set_do_not_disturb(&mut self, now: Instant, on: bool) -> bool {
+        self.change(now, |notch| {
+            if notch.do_not_disturb == on {
+                return;
+            }
+            notch.do_not_disturb = on;
+            notch.hush();
+            if matches!(notch.now, Now::Popup { .. }) {
+                notch.show(Now::Clock);
+            }
+        })
+    }
+
+    /// Deals with anything that was due before and after the event itself.
+    fn change(&mut self, now: Instant, event: impl FnOnce(&mut Self)) -> bool {
+        let before = self.version;
+        self.advance(now);
+        event(self);
+        self.advance(now);
+        self.version != before
+    }
+
+    fn advance(&mut self, now: Instant) {
+        if self.open_at.is_some_and(|at| at <= now) {
+            self.open_at = None;
+            self.show(Now::Expanded { pinned: false, close_at: None });
+        }
+        let over = match &self.now {
+            Now::Popup { until, .. } => !self.hovered && *until <= now,
+            Now::Expanded { close_at, .. } => close_at.is_some_and(|at| at <= now),
+            Now::Clock => false,
+        };
+        if over {
+            self.show(Now::Clock);
+        }
+        if self.settling.as_ref().is_some_and(|(_, at)| *at <= now)
+            && let Some((song, _)) = self.settling.take()
+        {
+            self.show_song(now, song);
+        }
+        let stale_after = self.rules.stale_after;
+        self.waiting.retain(|waiting| now.saturating_duration_since(waiting.since) < stale_after);
+        // A pop-up would pull the notch away from a cursor that is about to open it.
+        if matches!(self.now, Now::Clock)
+            && self.open_at.is_none()
+            && let Some(Waiting { message, count, .. }) = self.waiting.pop_front()
+        {
+            self.pop_up(now, Popup::Message { message, count }, self.rules.message_for);
+        }
+    }
+
+    fn add_message(&mut self, now: Instant, new: Message) {
+        if self.quiet() {
+            return;
+        }
+        if let Now::Popup { popup: Popup::Message { message, count }, since, until } = &mut self.now
+            && same_chat(message, &new)
+        {
+            *message = new;
+            *count += 1;
+            let latest = *since + self.rules.longest;
+            *until = (now + self.rules.message_for).min(latest).max(*until);
+            self.version += 1;
+            return;
+        }
+        if let Some(waiting) = self.waiting.iter_mut().find(|waiting| same_chat(&waiting.message, &new)) {
+            waiting.message = new;
+            waiting.count += 1;
+            waiting.since = now;
+            return;
+        }
+        self.waiting.push_back(Waiting { message: new, count: 1, since: now });
+        while self.waiting.len() > self.rules.most_waiting.max(1) {
+            self.waiting.pop_front();
+        }
+    }
+
+    fn add_song(&mut self, now: Instant, song: Option<Song>, playing: bool) {
+        let Some(known) = &self.known else {
+            self.known = Some(song);
+            return;
+        };
+        let Some(song) = song.filter(|_| playing) else {
+            self.settling = None;
+            return;
+        };
+        if known.as_ref() == Some(&song) {
+            self.settling = None;
+        } else if self.quiet() {
+            self.known = Some(Some(song));
+        } else if self.settling.as_ref().is_none_or(|(next, _)| *next != song) {
+            self.settling = Some((song, now + self.rules.song_settle));
+        }
+    }
+
+    fn show_song(&mut self, now: Instant, song: Song) {
+        self.known = Some(Some(song.clone()));
+        match self.now {
+            // A message matters more, and the quick settings already show the song.
+            Now::Popup { popup: Popup::Message { .. }, .. } | Now::Expanded { .. } => {}
+            _ if self.open_at.is_some() => {}
+            _ => self.pop_up(now, Popup::Song(song), self.rules.song_for),
+        }
+    }
+
+    fn pop_up(&mut self, now: Instant, popup: Popup, length: Duration) {
+        self.show(Now::Popup { popup, since: now, until: now + length });
+    }
+
+    fn show(&mut self, now: Now) {
+        self.now = now;
+        self.version += 1;
+    }
+
+    fn quiet(&self) -> bool {
+        self.fullscreen || self.do_not_disturb
+    }
+
+    /// Forgets everything that was still going to be shown, so nothing bursts out later.
+    fn hush(&mut self) {
+        self.waiting.clear();
+        if let Some((song, _)) = self.settling.take() {
+            self.known = Some(Some(song));
+        }
+    }
+}
+
+fn same_chat(a: &Message, b: &Message) -> bool {
+    a.app == b.app && a.chat == b.chat
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A notch with a clock that only moves when told to.
+    struct Desk {
+        notch: Notch,
+        now: Instant,
+    }
+
+    impl Desk {
+        fn new() -> Self {
+            let mut desk = Self { notch: Notch::new(Rules::default()), now: Instant::now() };
+            desk.plays("first");
+            desk
+        }
+
+        fn wait(&mut self, millis: u64) -> bool {
+            self.now += Duration::from_millis(millis);
+            self.notch.tick(self.now)
+        }
+
+        fn message(&mut self, chat: &str, text: &str) -> bool {
+            let message = Message { app: "Chat".into(), chat: chat.into(), text: text.into() };
+            self.notch.message(self.now, message)
+        }
+
+        fn plays(&mut self, title: &str) -> bool {
+            self.notch.now_playing(self.now, Some(song(title)), true)
+        }
+
+        fn pauses(&mut self, title: &str) -> bool {
+            self.notch.now_playing(self.now, Some(song(title)), false)
+        }
+
+        /// What is on screen, in a few words.
+        fn sees(&self) -> String {
+            match self.notch.view() {
+                View::Clock => "clock".into(),
+                View::Expanded => "expanded".into(),
+                View::Hidden => "hidden".into(),
+                View::Popup(Popup::Song(song)) => format!("song {}", song.title.0),
+                View::Popup(Popup::Message { message, count }) => {
+                    format!("{} {} x{count}", message.chat.0, message.text.0)
+                }
+            }
+        }
+    }
+
+    fn song(title: &str) -> Song {
+        Song { title: title.into(), artist: "someone".into() }
+    }
+
+    #[test]
+    fn rests_as_a_clock_and_sleeps() {
+        let mut desk = Desk::new();
+        assert_eq!(desk.sees(), "clock");
+        assert_eq!(desk.notch.next_wake(), None);
+        assert!(!desk.wait(60_000));
+    }
+
+    #[test]
+    fn a_message_pops_up_and_fades() {
+        let mut desk = Desk::new();
+        assert!(desk.message("ann", "hi"));
+        assert_eq!(desk.sees(), "ann hi x1");
+        assert_eq!(desk.notch.next_wake(), Some(desk.now + Duration::from_secs(5)));
+        assert!(!desk.wait(4_999));
+        assert!(desk.wait(1));
+        assert_eq!(desk.sees(), "clock");
+        assert_eq!(desk.notch.next_wake(), None);
+    }
+
+    #[test]
+    fn five_messages_from_one_chat_are_one_popup() {
+        let mut desk = Desk::new();
+        for text in ["1", "2", "3", "4", "5"] {
+            assert!(desk.message("ann", text));
+        }
+        assert_eq!(desk.sees(), "ann 5 x5");
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_busy_chat_cannot_stay_forever() {
+        let mut desk = Desk::new();
+        desk.message("ann", "0");
+        for _ in 0..11 {
+            desk.wait(1_000);
+            desk.message("ann", "more");
+        }
+        assert_eq!(desk.sees(), "ann more x12");
+        desk.wait(1_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn chats_wait_their_turn_and_merge_while_waiting() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        assert!(!desk.message("bob", "1"));
+        assert!(!desk.message("bob", "2"));
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "bob 2 x2");
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn the_same_name_in_another_app_is_another_chat() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        let other = Message { app: "Phone".into(), chat: "ann".into(), text: "yo".into() };
+        assert!(!desk.notch.message(desk.now, other));
+        assert_eq!(desk.sees(), "ann hi x1");
+    }
+
+    #[test]
+    fn a_flood_keeps_only_the_newest_chats() {
+        let mut desk = Desk::new();
+        for chat in ["a", "b", "c", "d", "e"] {
+            desk.message(chat, "hi");
+        }
+        let mut seen = vec![desk.sees()];
+        while desk.notch.next_wake().is_some() {
+            desk.wait(5_000);
+            seen.push(desk.sees());
+        }
+        assert_eq!(seen, ["a hi x1", "c hi x1", "d hi x1", "e hi x1", "clock"]);
+    }
+
+    #[test]
+    fn old_messages_are_dropped() {
+        let mut desk = Desk::new();
+        desk.notch.clicked(desk.now);
+        desk.message("ann", "hi");
+        desk.wait(20_000);
+        desk.notch.dismiss(desk.now);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_message_during_quick_settings_comes_right_after() {
+        let mut desk = Desk::new();
+        desk.notch.clicked(desk.now);
+        assert!(!desk.message("ann", "hi"));
+        desk.wait(2_000);
+        desk.notch.dismiss(desk.now);
+        assert_eq!(desk.sees(), "ann hi x1");
+    }
+
+    #[test]
+    fn what_was_on_at_the_start_is_not_news() {
+        let mut desk = Desk::new();
+        desk.wait(1_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn the_first_song_after_silence_is_shown() {
+        let mut notch = Notch::new(Rules::default());
+        let now = Instant::now();
+        notch.now_playing(now, None, false);
+        notch.now_playing(now, Some(song("a")), true);
+        assert!(notch.tick(now + Duration::from_millis(400)));
+        assert_eq!(notch.view(), View::Popup(&Popup::Song(song("a"))));
+    }
+
+    #[test]
+    fn a_skip_shows_the_new_song() {
+        let mut desk = Desk::new();
+        assert!(!desk.plays("second"));
+        assert!(desk.wait(400));
+        assert_eq!(desk.sees(), "song second");
+        desk.wait(3_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn quick_skips_show_only_the_last_song() {
+        let mut desk = Desk::new();
+        for title in ["a", "b", "c", "d"] {
+            desk.plays(title);
+            desk.wait(200);
+            assert_eq!(desk.sees(), "clock");
+        }
+        desk.wait(200);
+        assert_eq!(desk.sees(), "song d");
+    }
+
+    #[test]
+    fn repeated_reports_do_not_hold_a_song_back() {
+        let mut desk = Desk::new();
+        desk.plays("a");
+        desk.wait(300);
+        desk.plays("a");
+        desk.wait(100);
+        assert_eq!(desk.sees(), "song a");
+    }
+
+    #[test]
+    fn skipping_while_a_song_shows_replaces_it() {
+        let mut desk = Desk::new();
+        desk.plays("a");
+        desk.wait(400);
+        desk.plays("b");
+        desk.wait(400);
+        assert_eq!(desk.sees(), "song b");
+        desk.wait(2_999);
+        assert_eq!(desk.sees(), "song b");
+        desk.wait(1);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn pausing_and_playing_the_same_song_shows_nothing() {
+        let mut desk = Desk::new();
+        desk.pauses("first");
+        assert!(!desk.wait(1_000));
+        desk.plays("first");
+        assert!(!desk.wait(1_000));
+        desk.notch.now_playing(desk.now, None, false);
+        desk.plays("first");
+        assert!(!desk.wait(1_000));
+    }
+
+    #[test]
+    fn a_song_picked_while_paused_shows_once_it_plays() {
+        let mut desk = Desk::new();
+        desk.pauses("second");
+        desk.wait(1_000);
+        assert_eq!(desk.sees(), "clock");
+        desk.plays("second");
+        desk.wait(400);
+        assert_eq!(desk.sees(), "song second");
+    }
+
+    #[test]
+    fn a_message_replaces_nothing_and_a_song_never_covers_it() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        desk.plays("second");
+        desk.wait(400);
+        assert_eq!(desk.sees(), "ann hi x1");
+        desk.wait(4_600);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_hovered_popup_stays_until_the_cursor_leaves() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        desk.wait(4_900);
+        desk.notch.cursor_entered(desk.now);
+        assert_eq!(desk.notch.next_wake(), None);
+        desk.wait(60_000);
+        assert_eq!(desk.sees(), "ann hi x1");
+        desk.notch.cursor_left(desk.now);
+        desk.wait(999);
+        assert_eq!(desk.sees(), "ann hi x1");
+        desk.wait(1);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn brushing_past_a_new_popup_does_not_cut_it_short() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        desk.notch.cursor_entered(desk.now);
+        desk.notch.cursor_left(desk.now);
+        desk.wait(4_999);
+        assert_eq!(desk.sees(), "ann hi x1");
+        desk.wait(1);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn passing_through_does_not_open_it() {
+        let mut desk = Desk::new();
+        for _ in 0..10 {
+            assert!(!desk.notch.cursor_entered(desk.now));
+            desk.wait(200);
+            assert!(!desk.notch.cursor_left(desk.now));
+            desk.wait(200);
+        }
+        assert_eq!(desk.sees(), "clock");
+        assert_eq!(desk.notch.next_wake(), None);
+    }
+
+    #[test]
+    fn resting_opens_it_and_leaving_closes_it() {
+        let mut desk = Desk::new();
+        desk.notch.cursor_entered(desk.now);
+        assert!(desk.wait(350));
+        assert_eq!(desk.sees(), "expanded");
+        desk.notch.cursor_left(desk.now);
+        desk.wait(300);
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "expanded");
+        desk.notch.cursor_left(desk.now);
+        desk.wait(400);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_popup_waits_for_a_cursor_that_is_about_to_open_it() {
+        let mut desk = Desk::new();
+        desk.notch.cursor_entered(desk.now);
+        desk.message("ann", "hi");
+        assert_eq!(desk.sees(), "clock");
+        desk.notch.cursor_left(desk.now);
+        assert_eq!(desk.sees(), "ann hi x1");
+    }
+
+    #[test]
+    fn a_click_opens_at_once_and_stays_open() {
+        let mut desk = Desk::new();
+        desk.notch.cursor_entered(desk.now);
+        assert!(desk.notch.clicked(desk.now));
+        desk.notch.cursor_left(desk.now);
+        desk.wait(60_000);
+        assert_eq!(desk.sees(), "expanded");
+        desk.notch.cursor_entered(desk.now);
+        desk.notch.clicked(desk.now);
+        // Still under the cursor, but it must not open again by itself.
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_click_just_after_hovering_opened_it_keeps_it_open() {
+        let mut desk = Desk::new();
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(350);
+        desk.notch.clicked(desk.now);
+        desk.notch.cursor_left(desk.now);
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "expanded");
+        assert!(desk.notch.dismiss(desk.now));
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn clicking_a_popup_opens_the_quick_settings() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        desk.notch.clicked(desk.now);
+        assert_eq!(desk.sees(), "expanded");
+        desk.notch.dismiss(desk.now);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_song_change_during_quick_settings_does_not_pop_up_later() {
+        let mut desk = Desk::new();
+        desk.notch.clicked(desk.now);
+        desk.plays("second");
+        desk.wait(400);
+        desk.notch.dismiss(desk.now);
+        assert!(!desk.wait(1_000));
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn nothing_over_a_fullscreen_game_and_no_burst_after() {
+        let mut desk = Desk::new();
+        desk.message("ann", "before");
+        desk.message("bob", "before");
+        assert!(desk.notch.set_fullscreen(desk.now, true));
+        assert_eq!(desk.sees(), "hidden");
+        desk.message("ann", "during");
+        desk.plays("second");
+        desk.notch.cursor_entered(desk.now);
+        desk.notch.clicked(desk.now);
+        assert!(!desk.wait(1_000));
+        assert_eq!(desk.notch.next_wake(), None);
+        desk.notch.set_fullscreen(desk.now, false);
+        assert_eq!(desk.sees(), "clock");
+        desk.plays("second");
+        assert!(!desk.wait(5_000));
+        assert!(desk.message("ann", "after"));
+        assert_eq!(desk.sees(), "ann after x1");
+    }
+
+    #[test]
+    fn fullscreen_closes_the_quick_settings() {
+        let mut desk = Desk::new();
+        desk.notch.clicked(desk.now);
+        desk.notch.set_fullscreen(desk.now, true);
+        desk.notch.set_fullscreen(desk.now, false);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_song_cut_off_by_a_game_is_not_shown_afterwards() {
+        let mut desk = Desk::new();
+        desk.plays("second");
+        desk.notch.set_fullscreen(desk.now, true);
+        desk.notch.set_fullscreen(desk.now, false);
+        desk.plays("second");
+        assert!(!desk.wait(1_000));
+    }
+
+    #[test]
+    fn do_not_disturb_only_stops_popups() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        assert!(desk.notch.set_do_not_disturb(desk.now, true));
+        assert_eq!(desk.sees(), "clock");
+        desk.message("bob", "hi");
+        desk.plays("second");
+        assert!(!desk.wait(1_000));
+        desk.notch.clicked(desk.now);
+        assert_eq!(desk.sees(), "expanded");
+        desk.notch.dismiss(desk.now);
+        desk.notch.set_do_not_disturb(desk.now, false);
+        assert!(!desk.wait(1_000));
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn waking_up_late_shows_nothing_old() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        desk.message("bob", "hi");
+        desk.wait(3_600_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    /// Sleeping until `next_wake` must never spin: each wake-up has to get something done.
+    #[test]
+    fn every_wake_up_moves_on() {
+        let mut desk = Desk::new();
+        for chat in ["a", "b", "c"] {
+            desk.message(chat, "hi");
+        }
+        desk.plays("second");
+        let mut wakes = 0;
+        while let Some(at) = desk.notch.next_wake() {
+            assert!(at > desk.now);
+            desk.now = at;
+            desk.notch.tick(at);
+            wakes += 1;
+        }
+        assert_eq!(wakes, 4);
+    }
+}
