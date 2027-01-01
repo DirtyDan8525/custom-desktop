@@ -1,5 +1,6 @@
 //! Everything that does not need Windows, so it can be tested on any machine.
 
+pub mod calendar;
 pub mod dock;
 pub mod exit;
 pub mod fetch;
@@ -17,3 +18,4 @@ pub mod start;
 pub mod supervise;
 pub mod tint;
 pub mod weather;
+pub mod widget;

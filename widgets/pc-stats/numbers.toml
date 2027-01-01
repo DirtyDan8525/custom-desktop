@@ -1,0 +1,20 @@
+# Large numbers next to each other. Each part hides when the PC cannot measure it.
+type = "row"
+padding = "10%"
+gap = 10
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "column", grow = 1, when = { value = "{system.cpu.temp}" }, children = [
+    { type = "text", text = "{system.cpu.temp:0}\u00b0", font = "display", size = "42%", weight = 600, align = "center", grow = 2 },
+    { type = "text", text = "CPU", size = "16%", min_size = 9, color = "soft", align = "center", grow = 1 },
+  ] },
+  { type = "column", grow = 1, when = { value = "{system.gpu.temp}", wider_than = 130 }, children = [
+    { type = "text", text = "{system.gpu.temp:0}\u00b0", font = "display", size = "42%", weight = 600, align = "center", grow = 2 },
+    { type = "text", text = "GPU", size = "16%", min_size = 9, color = "soft", align = "center", grow = 1 },
+  ] },
+  { type = "column", grow = 1, when = { value = "{system.memory.use}", wider_than = 200 }, children = [
+    { type = "text", text = "{system.memory.use:0%}", font = "display", size = "42%", weight = 600, align = "center", grow = 2 },
+    { type = "text", text = "Memory", size = "16%", min_size = 9, color = "soft", align = "center", grow = 1 },
+  ] },
+]

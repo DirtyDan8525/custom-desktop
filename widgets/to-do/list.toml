@@ -1,0 +1,20 @@
+# Click a line to tick it.
+type = "column"
+padding = "7%"
+gap = 6
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "text", text = "{tasks.name|To do}", size = 15, weight = 600, color = "accent", when = { taller_than = 120 } },
+  { type = "text", text = "All done", size = 14, color = "soft", align = "center", grow = 1, when = { not = "{tasks.items}" } },
+  { type = "repeat", each = "{tasks.items}", item_min = 28, item_max = 34, gap = 2, grow = 1, when = { value = "{tasks.items}" }, item = { type = "row", gap = 10, align = "center", action = "tick", target = "{item.id}", children = [
+    { type = "stack", width = 18, height = 18, children = [
+      { type = "shape", shape = "circle", border = "soft", border_width = 1.5, when = { not = "{item.done}" } },
+      { type = "shape", shape = "circle", fill = "accent", when = { value = "{item.done}" } },
+      { type = "icon", icon = "check", size = 12, color = "on_accent", when = { value = "{item.done}" } },
+    ] },
+    { type = "text", text = "{item.title}", size = 14, min_size = 13, grow = 1, when = { not = "{item.done}" } },
+    { type = "text", text = "{item.title}", size = 14, min_size = 13, color = "faint", grow = 1, when = { value = "{item.done}" } },
+    { type = "text", text = "{item.due}", size = 12, color = "soft", when = { wider_than = 200 } },
+  ] } },
+]

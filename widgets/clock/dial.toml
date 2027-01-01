@@ -1,0 +1,19 @@
+# A round clock. Each hand is a column as large as the dial that turns around its middle.
+type = "stack"
+aspect = 1
+fill = "glass"
+radius = "50%"
+border = "line"
+padding = "5%"
+children = [
+  # The hour marks.
+  { type = "column", justify = "between", align = "center", children = [{ type = "shape", width = "1.5%", height = "5%", fill = "soft", radius = "50%" }, { type = "shape", width = "1.5%", height = "5%", fill = "soft", radius = "50%" }] },
+  { type = "row", justify = "between", align = "center", children = [{ type = "shape", width = "5%", height = "1.5%", fill = "soft", radius = "50%" }, { type = "shape", width = "5%", height = "1.5%", fill = "soft", radius = "50%" }] },
+  # The date sits in the lower half, under the hands.
+  { type = "column", when = { value = "{settings.show_date}", wider_than = 140 }, children = [{ type = "shape", grow = 62 }, { type = "text", text = "{time:ddd d}", size = "9%", color = "soft", align = "center", grow = 14 }, { type = "shape", grow = 24 }] },
+  # Hours.
+  { type = "column", align = "center", rotation = "{time.hour_angle}", children = [{ type = "shape", grow = 22 }, { type = "shape", width = "4.5%", fill = "{settings.color}", radius = "50%", grow = 30 }, { type = "shape", grow = 48 }] },
+  # Minutes.
+  { type = "column", align = "center", rotation = "{time.minute_angle}", children = [{ type = "shape", grow = 8 }, { type = "shape", width = "3%", fill = "accent", radius = "50%", grow = 44 }, { type = "shape", grow = 48 }] },
+  { type = "column", justify = "center", align = "center", children = [{ type = "shape", shape = "circle", width = "7%", fill = "accent" }] },
+]

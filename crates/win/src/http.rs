@@ -172,6 +172,20 @@ impl Fetch for Http {
             WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|e| step("receive", e))?;
         }
 
+        let mut raw = vec![0u16; 4096];
+        let mut size = 8192u32;
+        // 22 is WINHTTP_QUERY_RAW_HEADERS_CRLF
+        let _ = unsafe {
+            WinHttpQueryHeaders(
+                request.0,
+                22,
+                PCWSTR::null(),
+                Some(raw.as_mut_ptr().cast()),
+                &mut size,
+                std::ptr::null_mut(),
+            )
+        };
+        println!("{}", String::from_utf16_lossy(&raw[..size as usize / 2]));
         let code = number(&request, WINHTTP_QUERY_STATUS_CODE).unwrap_or(0) as u16;
         if code != 200 {
             return Err(FetchError::Status {

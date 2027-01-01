@@ -12,6 +12,7 @@ Nothing that stays running uses a browser engine.
 | `crates/guard` | Starts the app, and brings the Windows taskbar back if the app crashes |
 | `crates/win` | Shared Windows code |
 | `crates/core` | Settings, logs and rules. Works and is tested on any system |
+| `widgets` | The widgets. Each one is a folder with text files: see [making a widget](docs/widgets.md) |
 | `tests/smoke.ps1` | Starts the real app, crashes it on purpose and checks that it recovers |
 
 ## Build

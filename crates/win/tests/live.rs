@@ -55,16 +55,21 @@ fn open_meteo_answers() {
 
 #[test]
 fn compare() {
-    for host in ["api", "geocoding-api"] {
+    let long = "https://api.open-meteo.com/v1/forecast?latitude=46.79&longitude=-92.1&current=temperature_2m";
+    let urls =
+        [long, "https://geocoding-api.open-meteo.com/v1/search?name=Duluth", "https://api.open-meteo.com/"];
+    for url in urls {
         for unpack in [0, 1, 2, 3, 3, 1] {
             let http = Http::with(1 << 20, unpack).unwrap();
-            let url = if host == "api" {
-                "https://api.open-meteo.com/v1/forecast?latitude=46.79&longitude=-92.1&current=temperature_2m"
-            } else {
-                "https://geocoding-api.open-meteo.com/v1/search?name=Duluth"
-            };
-            println!("{host} {unpack}: {:?}", http.get(url).map(|body| body.len()));
+            let started = std::time::Instant::now();
+            let got =
+                http.get(url).map(|body| String::from_utf8_lossy(&body[..body.len().min(300)]).into_owned());
+            println!("{unpack} {:?} {}: {got:?}", started.elapsed(), &url[..40]);
         }
+    }
+    for args in [&["-sv", "-m", "20", "--compressed", long][..], &["-sv", "-m", "20", long]] {
+        let out = std::process::Command::new("curl.exe").args(args).output().unwrap();
+        println!("{}\n{}", String::from_utf8_lossy(&out.stderr), String::from_utf8_lossy(&out.stdout));
     }
     panic!("show the output");
 }

@@ -1,0 +1,22 @@
+# Upright bars next to each other.
+type = "repeat"
+each = "{batteries.devices}"
+layout = "row"
+item_min = 48
+item_max = 120
+gap = 8
+padding = "9%"
+fill = "glass"
+radius = "theme"
+
+[item]
+type = "stack"
+fill = "panel"
+radius = 10
+children = [
+  { type = "shape", shape = "bar", vertical = true, to = "{item.level}", color = "accent", padding = 4, radius = 10, opacity = 0.35 },
+  { type = "column", padding = 5, justify = "between", align = "center", children = [
+    { type = "icon", icon = "{item.kind}", size = 20, when = { taller_than = 70 } },
+    { type = "text", text = "{item.level:0%|--}", size = 14, weight = 600, align = "center" },
+  ] },
+]
