@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use cd_core::{exit, logfile, paths::Paths, settings::Settings};
 use cd_win::{WINDOW_CLASS, autostart, instance::Instance, watch};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -17,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::tray::{self, Choice};
+use crate::{apps, dock};
 
 /// Sent by the watcher thread when something in the settings folder changed.
 const SETTINGS_CHANGED: u32 = WM_APP + 2;
@@ -79,11 +81,12 @@ fn message_loop(paths: Paths) -> windows::core::Result<()> {
             (Settings::default(), Some(error))
         }
     };
-    apply(&settings);
+    let settings = import_pins(settings, problem.is_some(), &paths);
     let folder = paths.root().to_owned();
-    STATE.set(Some(State { paths, settings, problem }));
+    STATE.set(Some(State { paths, settings: settings.clone(), problem }));
 
     unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
 
@@ -113,6 +116,7 @@ fn message_loop(paths: Paths) -> windows::core::Result<()> {
             None,
         )?;
         tray::add(window);
+        apply(&settings);
 
         // A window handle is only a number, and PostMessage is safe from any thread.
         let target = window.0 as isize;
@@ -124,12 +128,55 @@ fn message_loop(paths: Paths) -> windows::core::Result<()> {
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);
         }
+        dock::close();
     }
     Ok(())
 }
 
-/// Development builds never register themselves to start with Windows.
+/// The first time, start with the same pinned apps as the Windows taskbar. Skipped while the
+/// settings file has a mistake in it, so that we never write over it.
+fn import_pins(mut settings: Settings, broken: bool, paths: &Paths) -> Settings {
+    if settings.dock.pins_imported || broken {
+        return settings;
+    }
+    settings.dock.pins_imported = true;
+    if settings.dock.pinned.is_empty() {
+        settings.dock.pinned = apps::windows_taskbar_pins();
+    }
+    if let Err(error) = settings.save(&paths.settings()) {
+        log::error!("could not save the imported pins: {error}");
+    }
+    settings
+}
+
+fn save_pins(pins: Vec<String>) {
+    let saved = STATE.with_borrow(|state| {
+        let state = state.as_ref()?;
+        // Start from the file, not from memory, in case it was just edited by hand.
+        let mut settings = Settings::load(&state.paths.settings()).ok()?;
+        settings.dock.pinned = pins;
+        settings.save(&state.paths.settings()).ok()
+    });
+    if saved.is_none() {
+        log::error!("could not save the pinned apps");
+    }
+    reload_settings();
+}
+
 fn apply(settings: &Settings) {
+    match (settings.dock.enabled, dock::is_open()) {
+        (true, true) => dock::apply(&settings.dock, &settings.look),
+        (false, true) => dock::close(),
+        (true, false) => {
+            let opened = unsafe { GetModuleHandleW(None) }
+                .and_then(|module| dock::open(module.into(), &settings.dock, &settings.look, save_pins));
+            if let Err(error) = opened {
+                log::error!("could not open the dock: {error}");
+            }
+        }
+        (false, false) => {}
+    }
+    // Development builds never register themselves to start with Windows.
     if cfg!(debug_assertions) {
         return;
     }
@@ -141,26 +188,30 @@ fn apply(settings: &Settings) {
 }
 
 fn reload_settings() {
-    STATE.with_borrow_mut(|state| {
-        let Some(state) = state else { return };
+    let changed = STATE.with_borrow_mut(|state| {
+        let state = state.as_mut()?;
         match Settings::load(&state.paths.settings()) {
             Ok(settings) => {
                 state.problem = None;
                 // The folder also holds our logs, so most wake-ups are not about settings.
-                if settings != state.settings {
-                    log::info!("settings changed");
-                    apply(&settings);
-                    state.settings = settings;
-                }
+                (settings != state.settings).then(|| {
+                    state.settings = settings.clone();
+                    settings
+                })
             }
             Err(error) => {
                 if state.problem.as_ref() != Some(&error) {
                     log::error!("the settings file has a mistake, keeping the old settings: {error}");
                     state.problem = Some(error);
                 }
+                None
             }
         }
     });
+    if let Some(settings) = changed {
+        log::info!("settings changed");
+        apply(&settings);
+    }
 }
 
 fn open(path: &Path) {
@@ -193,7 +244,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             tray::remove(window);
             unsafe { PostQuitMessage(0) };
         }
-        _ if Some(&message) == TASKBAR_CREATED.get() => tray::add(window),
+        _ if Some(&message) == TASKBAR_CREATED.get() => {
+            tray::add(window);
+            dock::explorer_restarted();
+        }
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
     LRESULT(0)

@@ -1,0 +1,206 @@
+//! How the notch looks and what is in it. Everything here can be changed by the user.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::notch::Rules;
+
+/// Something the notch can contain. In the settings file these are names like `"now-playing"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Item {
+    Clock,
+    Date,
+    /// Only there while there is a song.
+    NowPlaying,
+    Wifi,
+    Bluetooth,
+    /// The volume of each app. While resting, only an icon.
+    Volume,
+}
+
+impl Item {
+    /// Everything that can be added, for a list to choose from.
+    pub const ALL: [Self; 6] =
+        [Self::Clock, Self::Date, Self::NowPlaying, Self::Wifi, Self::Bluetooth, Self::Volume];
+}
+
+/// An ordered list where everything appears once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Items(Vec<Item>);
+
+impl Items {
+    pub fn new(items: impl IntoIterator<Item = Item>) -> Self {
+        let mut list = Self::default();
+        items.into_iter().for_each(|item| list.add(item));
+        list
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Item> + '_ {
+        self.0.iter().copied()
+    }
+
+    pub fn contains(&self, item: Item) -> bool {
+        self.0.contains(&item)
+    }
+
+    /// Adds it at the end. Does nothing if it is already there.
+    pub fn add(&mut self, item: Item) {
+        if !self.contains(item) {
+            self.0.push(item);
+        }
+    }
+
+    pub fn remove(&mut self, item: Item) {
+        self.0.retain(|known| *known != item);
+    }
+
+    /// Moves something that is in the list. A place past the end means the end.
+    pub fn move_to(&mut self, item: Item, place: usize) {
+        if self.contains(item) {
+            self.remove(item);
+            self.0.insert(place.min(self.0.len()), item);
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Items {
+    /// Leaves out what this version does not know, such as an item from a newer version or a typo.
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Entry {
+            Known(Item),
+            Unknown(serde::de::IgnoredAny),
+        }
+        let entries = Vec::<Entry>::deserialize(from)?;
+        Ok(Self::new(entries.into_iter().filter_map(|entry| match entry {
+            Entry::Known(item) => Some(item),
+            Entry::Unknown(_) => None,
+        })))
+    }
+}
+
+/// Sizes are in pixels at 100% scale. Out-of-range numbers are pulled back when loading.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotchStyle {
+    /// Width while resting. It grows by itself if the things in it need more room.
+    #[serde(deserialize_with = "within::<_, 60, 800>")]
+    pub width: u32,
+    /// Height while resting.
+    #[serde(deserialize_with = "within::<_, 20, 64>")]
+    pub height: u32,
+    /// How round the corners are.
+    #[serde(deserialize_with = "within::<_, 0, 40>")]
+    pub corner_radius: u32,
+    /// How long a message pops up. A song gets a little over half of that.
+    #[serde(deserialize_with = "within::<_, 1, 30>")]
+    pub popup_seconds: u32,
+    /// Hovering while music plays shows a small player instead of the quick settings.
+    pub player_on_hover: bool,
+    /// What is always visible, left to right.
+    pub resting: Items,
+    /// What the quick settings show, top to bottom.
+    pub expanded: Items,
+}
+
+impl Default for NotchStyle {
+    fn default() -> Self {
+        Self {
+            width: 140,
+            height: 32,
+            corner_radius: 14,
+            popup_seconds: 5,
+            player_on_hover: true,
+            resting: Items::new([Item::Clock]),
+            expanded: Items::new([Item::Date, Item::Wifi, Item::Bluetooth, Item::NowPlaying, Item::Volume]),
+        }
+    }
+}
+
+impl NotchStyle {
+    pub fn rules(&self) -> Rules {
+        let message_for = Duration::from_secs(self.popup_seconds.max(1).into());
+        Rules {
+            message_for,
+            song_for: message_for * 3 / 5,
+            longest: message_for * 12 / 5,
+            player_on_hover: self.player_on_hover,
+            ..Rules::default()
+        }
+    }
+}
+
+fn within<'de, D: Deserializer<'de>, const LOW: u32, const HIGH: u32>(from: D) -> Result<u32, D::Error> {
+    let number = i64::deserialize(from)?;
+    Ok(number.clamp(LOW.into(), HIGH.into()) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The same shape as the real settings file.
+    #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(default)]
+    struct File {
+        notch: NotchStyle,
+    }
+
+    fn parse(text: &str) -> NotchStyle {
+        toml::from_str::<File>(text).unwrap().notch
+    }
+
+    #[test]
+    fn only_a_clock_by_default() {
+        assert_eq!(parse("").resting, Items::new([Item::Clock]));
+        assert_eq!(parse("").rules(), Rules::default());
+    }
+
+    #[test]
+    fn survives_a_round_trip() {
+        let mut file = File::default();
+        file.notch.resting.add(Item::NowPlaying);
+        file.notch.expanded = Items::default();
+        let text = toml::to_string_pretty(&file).unwrap();
+        assert!(text.contains("\"now-playing\""));
+        assert_eq!(toml::from_str::<File>(&text).unwrap(), file);
+    }
+
+    #[test]
+    fn unknown_and_repeated_items_are_left_out() {
+        let style = parse("[notch]\nresting = ['wifi', 'teleporter', 7, { a = 1 }, 'clock', 'wifi']");
+        assert_eq!(style.resting, Items::new([Item::Wifi, Item::Clock]));
+        assert_eq!(style.expanded, NotchStyle::default().expanded);
+    }
+
+    #[test]
+    fn silly_numbers_are_pulled_back() {
+        let style = parse("[notch]\nwidth = 9000\nheight = -5\ncorner_radius = 41\npopup_seconds = 0");
+        assert_eq!((style.width, style.height, style.corner_radius, style.popup_seconds), (800, 20, 40, 1));
+    }
+
+    #[test]
+    fn items_can_be_added_removed_and_moved() {
+        let mut items = Items::new([Item::Clock, Item::Wifi, Item::Date]);
+        items.move_to(Item::Date, 0);
+        items.add(Item::Clock);
+        assert_eq!(items, Items::new([Item::Date, Item::Clock, Item::Wifi]));
+        items.move_to(Item::Date, 99);
+        items.move_to(Item::Volume, 0);
+        items.remove(Item::Clock);
+        items.remove(Item::Clock);
+        assert_eq!(items, Items::new([Item::Wifi, Item::Date]));
+    }
+
+    #[test]
+    fn everything_can_be_written_and_read_back() {
+        let style = NotchStyle { expanded: Items::new(Item::ALL), ..Default::default() };
+        let text = toml::to_string(&File { notch: style.clone() }).unwrap();
+        assert_eq!(parse(&text).expanded.iter().count(), Item::ALL.len());
+        assert_eq!(parse(&text), style);
+    }
+}

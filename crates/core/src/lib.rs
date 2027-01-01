@@ -1,11 +1,19 @@
 //! Everything that does not need Windows, so it can be tested on any machine.
 
+pub mod dock;
 pub mod exit;
 pub mod fetch;
 pub mod logfile;
 pub mod marker;
+pub mod notch;
+pub mod notch_layout;
+pub mod notch_style;
 pub mod paths;
+pub mod private;
+pub mod progress;
 pub mod restart;
 pub mod settings;
+pub mod start;
 pub mod supervise;
+pub mod tint;
 pub mod weather;
