@@ -6,4 +6,5 @@ pub mod marker;
 pub mod paths;
 pub mod restart;
 pub mod settings;
+pub mod start;
 pub mod supervise;
