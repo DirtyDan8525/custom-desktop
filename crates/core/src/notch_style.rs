@@ -118,7 +118,14 @@ impl Default for NotchStyle {
             popup_seconds: 5,
             player_on_hover: true,
             resting: Items::new([Item::Clock]),
-            expanded: Items::new([Item::Date, Item::Wifi, Item::Bluetooth, Item::NowPlaying, Item::Volume]),
+            expanded: Items::new([
+                Item::Date,
+                Item::Clock,
+                Item::Wifi,
+                Item::Bluetooth,
+                Item::NowPlaying,
+                Item::Volume,
+            ]),
         }
     }
 }

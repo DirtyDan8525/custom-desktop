@@ -1,7 +1,7 @@
 //! The glass that the dock and the notch are made of: what is behind the window, blurred by
 //! Windows, with a thin layer of color on top.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE;
 use windows::core::{BOOL, GUID, Interface, Result};
 use windows_numerics::{Vector2, Vector3};
 
+use crate::apps;
 use crate::studio::{self, Studio, white};
 
 /// Without blur, whatever is behind the glass is sharp, so the color has to cover more of it.
@@ -34,10 +35,12 @@ const COVER_WITHOUT_BLUR: f32 = 0.35;
 const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
 
 thread_local! {
-    static MODE: Cell<GlassMode> = const { Cell::new(GlassMode::Auto) };
+    static LOOK: RefCell<Look> = RefCell::default();
+    /// Worked out from the wallpaper, so it is only done again when that changes.
+    static COLOR: Cell<tint::Color> = const { Cell::new(tint::NEUTRAL) };
     static ENERGY_SAVER: Cell<bool> = const { Cell::new(false) };
-    /// Whether the glass is blurred right now.
-    static BLUR: Cell<Option<bool>> = const { Cell::new(None) };
+    /// Whether the glass is blurred right now, and why.
+    static BLUR: Cell<Option<(bool, &'static str)>> = const { Cell::new(None) };
 }
 
 /// Makes Windows tell the main window when saving energy starts and stops.
@@ -59,8 +62,19 @@ pub fn power_changed(setting: &POWERBROADCAST_SETTING) {
     }
 }
 
-pub fn set_mode(mode: GlassMode) {
-    MODE.set(mode);
+/// Call before anything draws, and again when the settings changed.
+pub fn set_look(look: &Look) {
+    let same_color = LOOK.with_borrow(|old| old.glass_color == look.glass_color);
+    LOOK.set(look.clone());
+    if !same_color {
+        read_wallpaper();
+    }
+}
+
+/// Returns whether the color changed.
+pub fn read_wallpaper() -> bool {
+    let color = LOOK.with_borrow(|look| apps::glass_color(&look.glass_color));
+    COLOR.replace(color) != color
 }
 
 /// What decides whether Windows can blur.
@@ -83,35 +97,48 @@ pub fn conditions(studio: &Studio) -> Conditions {
     }
 }
 
-/// Decides again between blur and simple glass. Returns whether that changed. Windows does not
-/// fall back by itself: where it cannot blur, its brush comes out solid black.
+/// Decides again between blur and simple glass. Returns whether that changed. This is up to us:
+/// where Windows cannot blur, its brush comes out solid black.
 pub fn decide() -> bool {
     let Some(studio) = studio::existing() else { return false };
     let now = conditions(&studio);
-    let (blur, why) = match MODE.get() {
+    let (blur, why) = match LOOK.with_borrow(|look| look.glass) {
         GlassMode::Blur => (true, "chosen in the settings"),
         GlassMode::Simple => (false, "chosen in the settings"),
-        GlassMode::Auto if now.software => (false, "there is no real graphics card"),
         GlassMode::Auto if !now.transparency => (false, "transparency effects are off"),
         GlassMode::Auto if now.energy_saver => (false, "energy saver is on"),
+        GlassMode::Auto if now.software => (false, "there is no real graphics card"),
         GlassMode::Auto => (true, "nothing speaks against it"),
     };
-    let changed = BLUR.replace(Some(blur)) != Some(blur);
-    if changed {
+    let before = BLUR.replace(Some((blur, why)));
+    if before != Some((blur, why)) {
         log::info!("glass: {}, because: {why}", if blur { "blur" } else { "simple" });
     }
-    changed
+    before.map(|(blur, _)| blur) != Some(blur)
+}
+
+fn allow_blur(window: HWND, on: bool) {
+    let on = BOOL::from(on);
+    let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), 4) };
 }
 
 pub struct Glass {
     /// Goes on top of the glass and is cut off at its edges.
     pub inside: ContainerVisual,
+    window: HWND,
     studio: Rc<Studio>,
     body: ContainerVisual,
     shape: CompositionRoundedRectangleGeometry,
     backdrop: SpriteVisual,
     tint: CompositionColorBrush,
-    _target: DesktopWindowTarget,
+    target: DesktopWindowTarget,
+}
+
+impl Drop for Glass {
+    /// A window can only have one of these, so it has to be gone before the next one is made.
+    fn drop(&mut self) {
+        let _ = self.target.Close();
+    }
 }
 
 impl Glass {
@@ -119,11 +146,9 @@ impl Glass {
     /// stays in the middle of the window.
     pub fn new(studio: Rc<Studio>, window: HWND, hanging: bool) -> Result<Self> {
         let compositor = &studio.compositor;
-        let on: BOOL = true.into();
-        let target = unsafe {
-            let _ = DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), 4);
-            compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, true)?
-        };
+        allow_blur(window, true);
+        let interop: ICompositorDesktopInterop = compositor.cast()?;
+        let target = unsafe { interop.CreateDesktopWindowTarget(window, true) }?;
         let whole = Vector2 { x: 1.0, y: 1.0 };
         let root = compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(whole)?;
@@ -152,22 +177,30 @@ impl Glass {
         layers.InsertAtTop(&inside)?;
 
         decide();
-        Ok(Self { inside, body, shape, backdrop, tint, _target: target, studio })
+        Ok(Self { inside, body, shape, backdrop, tint, target, studio, window })
+    }
+
+    /// Asks Windows for the blur from the start. On some computers it comes out black until this
+    /// is done once more. Call `color` afterwards.
+    pub fn set_up_again(&self) {
+        allow_blur(self.window, false);
+        allow_blur(self.window, true);
     }
 
     /// `darker` adds some black, from 0 to 1, for small text that must stay readable.
-    pub fn color(&self, look: &Look, color: tint::Color, darker: f32) -> Result<()> {
-        let blur = BLUR.get() == Some(true);
+    pub fn color(&self, darker: f32) -> Result<()> {
+        let (color, strength) = (COLOR.get(), LOOK.with_borrow(|look| look.glass_strength));
+        let blur = BLUR.get().is_some_and(|(blur, _)| blur);
         if blur {
             self.backdrop.SetBrush(&self.studio.compositor.CreateHostBackdropBrush()?)?;
         } else {
             self.backdrop.SetBrush(None)?;
         }
         let cover = |alpha: f32, more: f32| alpha + (1.0 - alpha) * more;
-        let own = f32::from(tint::alpha(look.glass_strength)) / 255.0;
+        let own = f32::from(tint::alpha(strength)) / 255.0;
         let own = if blur { own } else { cover(own, COVER_WITHOUT_BLUR) };
         // Clear glass was asked for on purpose, so then there is less black as well.
-        let all = cover(own, darker * (look.glass_strength as f32 / 45.0).min(1.0));
+        let all = cover(own, darker * (strength as f32 / 45.0).min(1.0));
         let part = |value: u8| (f32::from(value) * own / all.max(0.001)).round() as u8;
         self.tint.SetColor(Color {
             A: (all * 255.0).round() as u8,

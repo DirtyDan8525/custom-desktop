@@ -5,7 +5,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use cd_core::dock::{Item, Layout};
-use cd_core::{settings::Look, tint};
 use windows::UI::Composition::{CompositionDrawingSurface, Visual};
 use windows::Win32::Foundation::HWND;
 use windows::core::{Interface, Result, h};
@@ -39,7 +38,7 @@ impl DockView {
         })
     }
 
-    pub fn draw(&mut self, items: &[Item], layout: &Layout, look: &Look, color: tint::Color) -> Result<()> {
+    pub fn draw(&mut self, items: &[Item], layout: &Layout) -> Result<()> {
         let studio = &self.studio;
         let (width, height) = (layout.width() as f32, layout.height() as f32);
         if self.generation != studio.generation() {
@@ -59,7 +58,7 @@ impl DockView {
             }
         }
 
-        self.glass.color(look, color, 0.0)?;
+        self.glass.color(0.0)?;
         self.glass.resize(width, height, layout.radius as f32)?;
         let children = self.glass.inside.Children()?;
         children.RemoveAll()?;
@@ -111,6 +110,11 @@ impl DockView {
             }
         }
         Ok(())
+    }
+
+    pub fn set_up_glass_again(&self) {
+        self.glass.set_up_again();
+        let _ = self.glass.color(0.0);
     }
 
     fn scale(&self, index: usize, to: f32) -> Result<()> {
