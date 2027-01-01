@@ -10,23 +10,55 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// Start when you sign in to Windows.
     pub start_with_windows: bool,
+    pub look: Look,
     pub dock: Dock,
+}
+
+/// Shared by everything we draw, so the dock, notch and widgets always match.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    /// `"auto"` takes the color from your wallpaper. Or choose one, like `"#1e3a5f"`.
+    pub glass_color: String,
+    /// How strong that color is, from 0 (clear glass) to 100 (almost solid).
+    pub glass_strength: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Dock {
+    pub enabled: bool,
     /// Space between the dock and the screen edge, in pixels at 100% scale.
     pub gap: u32,
     /// Icon size in pixels at 100% scale.
     pub icon_size: u32,
     /// How round the corners are, in pixels at 100% scale.
     pub corner_radius: u32,
+    /// Stop other windows from going underneath the dock.
+    pub reserve_space: bool,
+    /// Pinned apps, left to right: shortcuts, programs, or `shell:AppsFolder\...`.
+    pub pinned: Vec<String>,
+    /// Whether the pins from the Windows taskbar have been copied over. Happens once.
+    pub pins_imported: bool,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { glass_color: "auto".into(), glass_strength: 45 }
+    }
 }
 
 impl Default for Dock {
     fn default() -> Self {
-        Self { gap: 12, icon_size: 32, corner_radius: 16 }
+        Self {
+            enabled: true,
+            gap: 12,
+            icon_size: 32,
+            corner_radius: 16,
+            reserve_space: true,
+            pinned: Vec::new(),
+            pins_imported: false,
+        }
     }
 }
 
@@ -39,6 +71,7 @@ impl Settings {
 
     /// Out-of-range numbers are pulled back to something usable instead of being refused.
     fn clamped(mut self) -> Self {
+        self.look.glass_strength = self.look.glass_strength.min(100);
         self.dock.gap = self.dock.gap.min(64);
         self.dock.icon_size = self.dock.icon_size.clamp(16, 96);
         self.dock.corner_radius = self.dock.corner_radius.min(48);
