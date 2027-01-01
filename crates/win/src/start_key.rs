@@ -8,8 +8,19 @@
 //! That also hands the key back by itself. If we crash, hang, are late or may not press keys (an app
 //! that runs as administrator is in front), then nothing is pressed and Windows opens its own menu.
 //!
-//! Anti-cheat software distrusts programs that press keys, and no maker says what exactly is allowed. So
-//! while anything is full screen we stop listening and press nothing at all.
+//! Anti-cheat software distrusts programs that press keys. EA does not start Battlefield 6 while
+//! AutoHotkey runs, yet allows Keyboard Manager from PowerToys, which also hooks the keyboard. Nobody
+//! says what is allowed for a new program like ours. So while anything is full screen we stop listening
+//! and press nothing at all. A game in a window is not noticed, which is one reason this is off by
+//! default.
+//!
+//! - Hooks are dropped silently, and raw input is advised instead:
+//!   <https://learn.microsoft.com/windows/win32/winmsg/lowlevelkeyboardproc>
+//! - Pressing an unassigned key: <https://www.autohotkey.com/docs/v2/lib/A_MenuMaskKey.htm>
+//! - EA on AutoHotkey:
+//!   <https://www.ea.com/games/battlefield/battlefield-6/news/battlefield-6-anticheat-update-season-4>
+//! - EA on Keyboard Manager:
+//!   <https://forums.ea.com/discussions/ea-forums-general-discussion-en/ea-javelin-anticheat--recent-software-blocks/12218073>
 //!
 //! Only whether a key is a Windows key is looked at. Which other keys are pressed is never kept.
 
@@ -53,7 +64,8 @@ const OURS: u32 = 0x4344_534B;
 /// How long our menu may take to answer before the key is left to Windows. Must be well below the
 /// length of a quick tap.
 const ANSWER_MS: u32 = 20;
-/// A game first comes to the front and only then fills the screen, so look again after this.
+/// A game first comes to the front and only then fills the screen, so look again after this. While
+/// something is full screen, keep looking this often: leaving full screen does not change what is in front.
 const LOOK_AGAIN_MS: u32 = 2_000;
 
 /// Listens until dropped. Then the key belongs to Windows again.
@@ -69,15 +81,15 @@ impl StartKey {
         let owner = owner.0 as isize;
         let (ready, started) = mpsc::channel();
         let thread = std::thread::Builder::new().name("start-key".into()).spawn(move || {
-            let window = match start(HWND(owner as _), message) {
-                Ok(window) => window,
+            let (window, hook) = match start(HWND(owner as _), message) {
+                Ok(started) => started,
                 Err(error) => {
                     let _ = ready.send(Err(error));
                     return;
                 }
             };
             let _ = ready.send(Ok(unsafe { GetCurrentThreadId() }));
-            run(window);
+            run(window, hook);
         })?;
         match started.recv() {
             Ok(Ok(id)) => Ok(Self { id, thread: Some(thread) }),
@@ -110,7 +122,7 @@ thread_local! {
     static KEY: RefCell<LoneKey> = RefCell::new(LoneKey::default());
 }
 
-fn start(owner: HWND, message: u32) -> windows::core::Result<HWND> {
+fn start(owner: HWND, message: u32) -> windows::core::Result<(HWND, HWINEVENTHOOK)> {
     unsafe {
         let module: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
@@ -141,13 +153,6 @@ fn start(owner: HWND, message: u32) -> windows::core::Result<HWND> {
             return Err(error);
         }
         LISTENING.set(true);
-        update();
-        Ok(window)
-    }
-}
-
-fn run(window: HWND) {
-    unsafe {
         let hook = SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
             EVENT_SYSTEM_FOREGROUND,
@@ -159,14 +164,22 @@ fn run(window: HWND) {
         );
         if hook.is_invalid() {
             // Without it we would not notice games, so the key stays with Windows.
-            log::error!("cannot tell when a game starts, so the Windows key stays as it was");
-        } else {
-            let mut message = MSG::default();
-            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-                DispatchMessageW(&message);
-            }
-            let _ = UnhookWinEvent(hook);
+            listen_if(false);
+            let _ = DestroyWindow(window);
+            return Err(std::io::Error::other("cannot tell when a game starts").into());
         }
+        update();
+        Ok((window, hook))
+    }
+}
+
+fn run(window: HWND, hook: HWINEVENTHOOK) {
+    unsafe {
+        let mut message = MSG::default();
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            DispatchMessageW(&message);
+        }
+        let _ = UnhookWinEvent(hook);
         listen_if(false);
         let _ = DestroyWindow(window);
     }
@@ -196,12 +209,19 @@ fn listen_if(wanted: bool) {
 
 fn update() {
     listen_if(!full_screen());
+    if !LISTENING.get() {
+        look_again();
+    }
+}
+
+fn look_again() {
+    // Starting a timer that is already running only starts it over.
+    unsafe { SetTimer(Some(SETUP.get().window), 1, LOOK_AGAIN_MS, None) };
 }
 
 unsafe extern "system" fn front_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
     update();
-    // Starting a timer that is already running only starts it over.
-    unsafe { SetTimer(Some(SETUP.get().window), 1, LOOK_AGAIN_MS, None) };
+    look_again();
 }
 
 unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -264,7 +284,7 @@ fn act(press: Press) {
     match action {
         Action::Nothing => {}
         // A game can fill the screen without coming to the front again, so look once more.
-        Action::Cover if full_screen() => listen_if(false),
+        Action::Cover if full_screen() => update(),
         Action::Cover if answers(owner) => cover(),
         Action::Cover => log::warn!("our Start menu does not answer, so Windows opens its own"),
         Action::Toggle => {
@@ -343,8 +363,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, PM_REMOVE, PeekMessageW, SM_CXSCREEN, SM_CYSCREEN, SetForegroundWindow, WM_APP,
-        WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+        GetSystemMetrics, PM_REMOVE, PeekMessageW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOZORDER,
+        SetForegroundWindow, SetWindowPos, WM_APP, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
     };
 
     use super::*;
@@ -413,7 +433,7 @@ mod tests {
         report(&format!("in front before: {:?}", front()));
 
         assert_eq!(tap(&[VK_LWIN]), 1, "alone");
-        report(&format!("in front after the key alone: {:?}", front()));
+        assert_eq!(front(), "Static", "Windows opened its own menu as well");
         report(&format!("may come to the front: {:?}", unsafe { SetForegroundWindow(menu) }));
         assert_eq!(tap(&[VK_RWIN]), 1, "the right one");
 
@@ -427,24 +447,33 @@ mod tests {
         assert_eq!(tap(&[VK_SHIFT, VK_LWIN]), 0, "after Shift");
         assert_eq!(tap(&[VK_LWIN]), 1, "alone again");
 
+        // A game fills the screen.
+        let size = |which| unsafe { GetSystemMetrics(which) };
+        let (width, height) = (size(SM_CXSCREEN), size(SM_CYSCREEN));
+        let game = window(WS_POPUP | WS_VISIBLE, width, height);
+        report(&format!("the game came to the front: {:?}", unsafe { SetForegroundWindow(game) }));
+        wait(500);
+        assert!(full_screen());
+        assert_eq!(wait(u64::from(LOOK_AGAIN_MS) + 500), 0);
+        // It leaves full screen while staying in front, and nothing tells us.
+        let resize = |height| unsafe { SetWindowPos(game, None, 0, 0, width, height, SWP_NOZORDER) }.unwrap();
+        resize(height / 2);
+        wait(u64::from(LOOK_AGAIN_MS) + 500);
+        assert_eq!(tap(&[VK_LWIN]), 1, "after leaving full screen");
+        // It fills the screen again. Now the key opens the menu of Windows, so this comes last.
+        resize(height);
+        assert!(full_screen());
+        assert_eq!(tap(&[VK_LWIN]), 0, "in a game");
+        report(&format!("in front after the key in a game: {:?}", front()));
+        let _ = unsafe { DestroyWindow(game) };
+        wait(500);
+
         // Our menu hangs: it does not answer while this thread sleeps.
         send(&[(VK_LWIN, false)], 0);
         std::thread::sleep(Duration::from_millis(200));
         send(&[(VK_LWIN, true)], 0);
         assert_eq!(wait(1000), 0, "while hanging");
         report(&format!("in front after hanging: {:?}", front()));
-
-        // Something fills the screen.
-        let size = |which| unsafe { GetSystemMetrics(which) };
-        let game = window(WS_POPUP | WS_VISIBLE, size(SM_CXSCREEN), size(SM_CYSCREEN));
-        let came = unsafe { SetForegroundWindow(game) };
-        wait(500);
-        report(&format!("the game came to the front: {came:?}, full screen: {}", full_screen()));
-        if full_screen() {
-            assert_eq!(tap(&[VK_LWIN]), 0, "in a game");
-        }
-        let _ = unsafe { DestroyWindow(game) };
-        wait(500);
 
         drop(key);
         assert_eq!(tap(&[VK_LWIN]), 0, "switched off");

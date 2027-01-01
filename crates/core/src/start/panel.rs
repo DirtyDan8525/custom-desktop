@@ -4,7 +4,9 @@
 
 use super::field::{Field, Step};
 use super::place::{Around, Frame, Rect};
-use super::search::{Entry, Kind};
+use super::search::{Entry, Index, Kind};
+use super::usage::Usage;
+use crate::settings::Start;
 
 /// An app or setting as shown in the menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +37,21 @@ pub struct Home {
     pub pinned: Option<Vec<Item>>,
     pub recent: Vec<Item>,
     pub most_used: Vec<Item>,
+}
+
+impl Home {
+    /// Pins of apps that are gone are left out.
+    pub fn new(index: &Index, usage: &Usage, settings: &Start, now: u64) -> Self {
+        // More than any menu is wide. An app that is both recent and used a lot is listed twice here.
+        const ENOUGH: usize = 100;
+        let items = |entries: Vec<&Entry>| entries.into_iter().map(Item::from).collect();
+        let pins: &[String] = if settings.show_pinned { &settings.pinned } else { &[] };
+        Self {
+            pinned: settings.show_pinned.then(|| items(pins.iter().filter_map(|id| index.get(id)).collect())),
+            recent: items(index.recent(usage, pins, ENOUGH)),
+            most_used: items(index.most_used(usage, pins, now, ENOUGH)),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +92,8 @@ pub enum Key {
 pub struct Held {
     pub shift: bool,
     pub ctrl: bool,
+    /// Windows reports AltGr as Ctrl and Alt together, and that types letters.
+    pub alt: bool,
 }
 
 /// What the caller has to do.
@@ -335,7 +354,8 @@ impl Panel {
     }
 
     pub fn key(&mut self, key: Key, held: Held) -> Effect {
-        let Held { shift, ctrl } = held;
+        let Held { shift, ctrl, alt } = held;
+        let ctrl = ctrl && !alt;
         let word = |plain, whole| if ctrl { whole } else { plain };
         match key {
             Key::A | Key::C | Key::V | Key::X if !ctrl => return Effect::Nothing,
@@ -523,10 +543,12 @@ fn row_has(columns: usize, start: usize, index: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::App;
     use super::*;
 
-    const PLAIN: Held = Held { shift: false, ctrl: false };
-    const CTRL: Held = Held { shift: false, ctrl: true };
+    const PLAIN: Held = Held { shift: false, ctrl: false, alt: false };
+    const CTRL: Held = Held { ctrl: true, ..PLAIN };
+    const ALT_GR: Held = Held { alt: true, ..CTRL };
 
     fn items(name: &str, count: usize) -> Vec<Item> {
         (0..count)
@@ -680,6 +702,38 @@ mod tests {
         let _ = panel.paste("visual studio");
         assert_eq!(panel.key(Key::Backspace, CTRL), Effect::Search);
         assert_eq!(panel.text(), "visual ");
+    }
+
+    #[test]
+    fn alt_gr_types_letters() {
+        let mut panel = panel();
+        type_text(&mut panel, "zaj", 1);
+        for key in [Key::A, Key::C, Key::V, Key::X] {
+            assert_eq!(panel.key(key, ALT_GR), Effect::Nothing);
+        }
+        type_text(&mut panel, "ą", 1);
+        assert_eq!(panel.text(), "zają");
+    }
+
+    #[test]
+    fn home_follows_the_settings() {
+        let app = |name: &str| App { name: name.into(), id: format!("{name}!App") };
+        let index = Index::new(["Steam", "Spotify", "Excel"].map(app).into());
+        let mut usage = Usage::default();
+        usage.opened("Spotify!App", 1000);
+        usage.opened("Steam!App", 2000);
+        let names = |items: &[Item]| items.iter().map(|item| item.name.clone()).collect::<Vec<_>>();
+
+        let pinned = vec!["Gone!App".into(), "Steam!App".into()];
+        let mut settings = Start { pinned, ..Start::default() };
+        let home = Home::new(&index, &usage, &settings, 3000);
+        assert_eq!(names(&home.pinned.unwrap()), ["Steam"]);
+        assert_eq!(names(&home.recent), ["Spotify"]);
+
+        settings.show_pinned = false;
+        let home = Home::new(&index, &usage, &settings, 3000);
+        assert_eq!((home.pinned, names(&home.recent)), (None, vec!["Steam".into(), "Spotify".into()]));
+        assert_eq!(home.most_used.len(), 2);
     }
 
     #[test]
