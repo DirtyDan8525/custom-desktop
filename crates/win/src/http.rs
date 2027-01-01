@@ -202,10 +202,10 @@ mod tests {
     #[test]
     fn splits_an_address() {
         let (host, port, path) = split("https://example.com/a/b?c=d%20e#top").unwrap();
-        assert_eq!((host.to_string().as_str(), port), ("example.com", 443));
-        assert_eq!(path.to_string(), "/a/b?c=d%20e");
+        assert_eq!((host.to_string_lossy().as_str(), port), ("example.com", 443));
+        assert_eq!(path.to_string_lossy(), "/a/b?c=d%20e");
         let (_, port, path) = split("https://example.com:8443").unwrap();
-        assert_eq!((port, path.to_string().as_str()), (8443, "/"));
+        assert_eq!((port, path.to_string_lossy().as_str()), (8443, "/"));
     }
 
     #[test]

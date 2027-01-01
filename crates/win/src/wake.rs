@@ -17,7 +17,8 @@ type Callback = Box<dyn Fn() + Send + Sync>;
 /// Calls `woke` from a Windows thread, for as long as the app runs. It should return quickly.
 pub fn watch(woke: impl Fn() + Send + Sync + 'static) {
     // Kept until the app ends, because Windows can call at any moment.
-    let callback: &'static Callback = Box::leak(Box::new(Box::new(woke)));
+    let callback: Callback = Box::new(woke);
+    let callback: &'static Callback = Box::leak(Box::new(callback));
     let context = (&raw const *callback).cast::<c_void>();
 
     let subscribe = Box::leak(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
