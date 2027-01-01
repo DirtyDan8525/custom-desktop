@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
-use std::time::Duration;
+use windows_time::TimeSpan;
 
 use cd_core::dock::{Item, Layout};
 use windows::Foundation::Size;
@@ -181,7 +181,7 @@ impl Glass {
         color: Color,
     ) -> Result<SpriteVisual> {
         let block = self.compositor.CreateSpriteVisual()?;
-        block.SetOffset(Vector3 { x: x, y: y, z: 0.0 })?;
+        block.SetOffset(Vector3 { x, y, z: 0.0 })?;
         block.SetSize(Vector2 { x: width, y: height })?;
         block.SetBrush(&self.compositor.CreateColorBrushWithColor(color)?)?;
         if radius > 0.0 {
@@ -278,7 +278,7 @@ impl Glass {
         let Some(icon) = self.hoverable.get(index) else { return Ok(()) };
         let animation = self.compositor.CreateVector3KeyFrameAnimation()?;
         animation.InsertKeyFrame(1.0, Vector3 { x: to, y: to, z: 1.0 })?;
-        animation.SetDuration(Duration::from_millis(120).try_into()?)?;
+        animation.SetDuration(TimeSpan { duration: 120 * 10_000 })?;
         icon.StartAnimation(h!("Scale"), &animation)
     }
 

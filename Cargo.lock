@@ -29,6 +29,7 @@ dependencies = [
  "log",
  "windows",
  "windows-numerics",
+ "windows-time",
 ]
 
 [[package]]
