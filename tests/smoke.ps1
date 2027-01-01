@@ -26,7 +26,7 @@ Wait-Until "the app and its guard start" { (Guard) -and (Log-Has desktop "starte
 Wait-Until "a settings file is created" { Test-Path "$data/settings.toml" }
 Start-Sleep 2
 
-Set-Content "$data/settings.toml" "[dock]`ngap = 20"
+Set-Content "$data/settings.toml" "[dock]`ngap = 20`npins_imported = true`npinned = ['C:\Windows\explorer.exe','C:\Windows\System32\notepad.exe','C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe','C:\Windows\System32\mspaint.exe','C:\Windows\System32\cmd.exe']"
 Wait-Until "a settings change is picked up" { Log-Has desktop "settings changed" }
 Set-Content "$data/settings.toml" "gap = = oops"
 Wait-Until "a broken settings file is reported" { Log-Has desktop "keeping the old settings" }
@@ -54,7 +54,7 @@ function Dock-Rect { $r = New-Object Ui+Rect; [Ui]::GetWindowRect((Dock), [ref]$
 function Screenshot([string]$Name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object Drawing.Bitmap $b.Width, $b.Height
-    try { [Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); New-Item -ItemType Directory -Force shots | Out-Null; $image.Save("$PWD/shots/$Name.png") } catch { Write-Host "no screenshot: $_" }
+    try { [Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); New-Item -ItemType Directory -Force shots | Out-Null; $image.Save("$PWD/shots/$Name.png"); $d = Dock-Rect; $c = $image.Clone([Drawing.Rectangle]::FromLTRB([Math]::Max(0, $d.L - 60), [Math]::Max(0, $d.T - 40), [Math]::Min($b.Width, $d.R + 60), $b.Height), $image.PixelFormat); $m = New-Object IO.MemoryStream; $c.Save($m, [Drawing.Imaging.ImageFormat]::Png); Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))" } catch { Write-Host "no screenshot: $_" }
 }
 Wait-Until "the dock window exists" { (Dock) -ne [IntPtr]::Zero }
 $before = Dock-Rect
