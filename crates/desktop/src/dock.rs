@@ -1,6 +1,6 @@
 //! The dock window: where it sits, what it listens to, and what the mouse does.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use cd_core::dock::{Click, Item, Layout, Model, Pin, Window};
 use cd_core::settings;
@@ -60,7 +60,7 @@ pub type SavePins = fn(Vec<String>);
 
 thread_local! {
     static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) };
-    static SAVE: RefCell<Option<SavePins>> = const { RefCell::new(None) };
+    static SAVE: Cell<Option<SavePins>> = const { Cell::new(None) };
 }
 
 /// Windows can call back into us in the middle of something. Those calls are skipped, because

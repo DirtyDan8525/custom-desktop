@@ -159,9 +159,9 @@ pub fn windows_taskbar_pins() -> Vec<String> {
 }
 
 pub fn launch(target: &str) {
-    let target = HSTRING::from(target);
+    let path = HSTRING::from(target);
     let result =
-        unsafe { ShellExecuteW(None, w!("open"), &target, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+        unsafe { ShellExecuteW(None, w!("open"), &path, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     if result.0 as isize <= 32 {
         log::error!("could not open {target}");
     }

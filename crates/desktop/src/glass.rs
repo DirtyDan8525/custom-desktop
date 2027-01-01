@@ -130,7 +130,7 @@ impl Glass {
         unsafe {
             let mut offset = POINT::default();
             let context: ID2D1DeviceContext = drawing.BeginDraw(None, &mut offset)?;
-            let result = (|| {
+            let result: Result<()> = (|| {
                 context.SetTransform(&Matrix3x2::translation(offset.x as f32, offset.y as f32));
                 context.Clear(Some(&D2D1_COLOR_F::default()));
                 let bitmap = context.CreateBitmap(
@@ -181,8 +181,8 @@ impl Glass {
         color: Color,
     ) -> Result<SpriteVisual> {
         let block = self.compositor.CreateSpriteVisual()?;
-        block.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
-        block.SetSize(Vector2 { X: width, Y: height })?;
+        block.SetOffset(Vector3 { x: x, y: y, z: 0.0 })?;
+        block.SetSize(Vector2 { x: width, y: height })?;
         block.SetBrush(&self.compositor.CreateColorBrushWithColor(color)?)?;
         if radius > 0.0 {
             self.round(&block.cast()?, width, height, radius)?;
@@ -192,8 +192,8 @@ impl Glass {
 
     fn round(&self, visual: &Visual, width: f32, height: f32, radius: f32) -> Result<()> {
         let shape = self.compositor.CreateRoundedRectangleGeometry()?;
-        shape.SetSize(Vector2 { X: width, Y: height })?;
-        shape.SetCornerRadius(Vector2 { X: radius, Y: radius })?;
+        shape.SetSize(Vector2 { x: width, y: height })?;
+        shape.SetCornerRadius(Vector2 { x: radius, y: radius })?;
         visual.SetClip(&self.compositor.CreateGeometricClipWithGeometry(&shape)?)
     }
 
@@ -216,11 +216,11 @@ impl Glass {
         let children = self.root.Children()?;
         children.RemoveAll()?;
         self.hoverable.clear();
-        self.root.SetSize(Vector2 { X: width, Y: height })?;
+        self.root.SetSize(Vector2 { x: width, y: height })?;
         self.round(&self.root.cast()?, width, height, layout.radius as f32)?;
 
         let backdrop = self.compositor.CreateSpriteVisual()?;
-        backdrop.SetSize(Vector2 { X: width, Y: height })?;
+        backdrop.SetSize(Vector2 { x: width, y: height })?;
         backdrop.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
         children.InsertAtTop(&backdrop)?;
         let tint = Color { A: 110, R: 22, G: 22, B: 28 };
@@ -247,9 +247,9 @@ impl Glass {
             }
             let picture = self.compositor.CreateSpriteVisual()?;
             let inset = (cell - icon) / 2.0;
-            picture.SetOffset(Vector3 { X: left + inset, Y: edge + inset, Z: 0.0 })?;
-            picture.SetSize(Vector2 { X: icon, Y: icon })?;
-            picture.SetCenterPoint(Vector3 { X: icon / 2.0, Y: icon / 2.0, Z: 0.0 })?;
+            picture.SetOffset(Vector3 { x: left + inset, y: edge + inset, z: 0.0 })?;
+            picture.SetSize(Vector2 { x: icon, y: icon })?;
+            picture.SetCenterPoint(Vector3 { x: icon / 2.0, y: icon / 2.0, z: 0.0 })?;
             match self.icons.get(&(item.launch.clone(), layout.icon)) {
                 Some(surface) => {
                     picture.SetBrush(&self.compositor.CreateSurfaceBrushWithSurface(surface)?)?;
@@ -277,7 +277,7 @@ impl Glass {
     fn scale(&self, index: usize, to: f32) -> Result<()> {
         let Some(icon) = self.hoverable.get(index) else { return Ok(()) };
         let animation = self.compositor.CreateVector3KeyFrameAnimation()?;
-        animation.InsertKeyFrame(1.0, Vector3 { X: to, Y: to, Z: 1.0 })?;
+        animation.InsertKeyFrame(1.0, Vector3 { x: to, y: to, z: 1.0 })?;
         animation.SetDuration(Duration::from_millis(120).try_into()?)?;
         icon.StartAnimation(h!("Scale"), &animation)
     }

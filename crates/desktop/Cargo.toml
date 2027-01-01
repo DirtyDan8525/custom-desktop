@@ -41,7 +41,6 @@ windows = { version = "0.101", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 windows-numerics = "0.101"
-windows-time = "0.101"
 
 [lints]
 workspace = true
