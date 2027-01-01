@@ -16,17 +16,32 @@ pub struct Settings {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Dock {
+    pub enabled: bool,
     /// Space between the dock and the screen edge, in pixels at 100% scale.
     pub gap: u32,
     /// Icon size in pixels at 100% scale.
     pub icon_size: u32,
     /// How round the corners are, in pixels at 100% scale.
     pub corner_radius: u32,
+    /// Stop other windows from going underneath the dock.
+    pub reserve_space: bool,
+    /// Pinned apps, left to right: shortcuts, programs, or `shell:AppsFolder\...`.
+    pub pinned: Vec<String>,
+    /// Whether the pins from the Windows taskbar have been copied over. Happens once.
+    pub pins_imported: bool,
 }
 
 impl Default for Dock {
     fn default() -> Self {
-        Self { gap: 12, icon_size: 32, corner_radius: 16 }
+        Self {
+            enabled: true,
+            gap: 12,
+            icon_size: 32,
+            corner_radius: 16,
+            reserve_space: true,
+            pinned: Vec::new(),
+            pins_imported: false,
+        }
     }
 }
 
