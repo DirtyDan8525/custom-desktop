@@ -2,8 +2,11 @@
 #![cfg(windows)]
 
 pub mod autostart;
+pub mod http;
 pub mod instance;
+pub mod location;
 pub mod taskbar;
+pub mod wake;
 pub mod watch;
 
 /// The hidden window's class name, which is how `--quit` finds the running app.
