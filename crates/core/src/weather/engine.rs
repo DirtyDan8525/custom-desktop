@@ -57,6 +57,8 @@ pub struct Engine {
     location: Location,
     cache: Cache,
     schedule: Schedule,
+    /// Whether Open-Meteo and the Weather Service failed the last time.
+    failing: [bool; 2],
 }
 
 impl Engine {
@@ -66,7 +68,7 @@ impl Engine {
         let cache = saved.filter(|cache| cache.version == VERSION && cache.fits(&location));
         let cache = cache.unwrap_or_default();
         let schedule = Schedule::since(cache.fetched_at());
-        Self { fetch, locate, file, location, cache, schedule }
+        Self { fetch, locate, file, location, cache, schedule, failing: [false; 2] }
     }
 
     pub fn state(&self, now: i64) -> State {
@@ -132,6 +134,15 @@ impl Engine {
         let service = nws::fetch(&*self.fetch, at, &mut lookup, now);
 
         let problems = [open_meteo.as_ref().err(), service.as_ref().err()];
+        // Said once, not every 15 minutes. The other service hides the problem on the screen.
+        for ((name, problem), failing) in
+            ["Open-Meteo", "the Weather Service"].iter().zip(problems).zip(&mut self.failing)
+        {
+            if let Some(problem) = problem.filter(|_| !*failing) {
+                log::warn!("no weather from {name}, will keep trying: {problem}");
+            }
+            *failing = problem.is_some();
+        }
         let nothing = open_meteo.is_err() && !matches!(service, Ok(Some(_)));
         if nothing {
             let retry_after = problems.iter().flatten().filter_map(|problem| match problem {
@@ -139,11 +150,6 @@ impl Engine {
                 _ => None,
             });
             self.schedule.failed(now, retry_after.max(), luck);
-            if self.schedule.is_first_failure() {
-                for problem in problems.iter().flatten() {
-                    log::warn!("no new weather, will keep trying: {problem}");
-                }
-            }
             if !moved {
                 self.cache.lookup = lookup;
             }

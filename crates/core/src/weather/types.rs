@@ -31,6 +31,23 @@ impl Condition {
         self >= Self::Drizzle
     }
 
+    /// One of the icon names in docs/widgets.md.
+    pub fn icon(self, is_day: bool) -> &'static str {
+        match self {
+            Self::Clear | Self::MostlyClear if is_day => "clear-day",
+            Self::Clear | Self::MostlyClear => "clear-night",
+            Self::PartlyCloudy if is_day => "partly-cloudy-day",
+            Self::PartlyCloudy => "partly-cloudy-night",
+            Self::Cloudy => "cloudy",
+            Self::Haze | Self::Fog => "fog",
+            Self::Drizzle => "drizzle",
+            Self::Rain | Self::HeavyRain => "rain",
+            Self::Snow | Self::HeavySnow => "snow",
+            Self::Sleet | Self::FreezingRain => "sleet",
+            Self::Thunderstorm => "thunder",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Clear => "Clear",
@@ -247,12 +264,14 @@ impl Units {
         }
     }
 
-    /// Whole degrees, which is how temperatures are shown.
+    /// Not rounded yet: widgets choose how to show it.
+    pub fn temperature(self, celsius: f64) -> f64 {
+        if self == Self::Fahrenheit { celsius * 1.8 + 32.0 } else { celsius }
+    }
+
+    /// Whole degrees, which is how temperatures are usually shown.
     pub fn degrees(self, celsius: f64) -> i32 {
-        match self {
-            Self::Fahrenheit => (celsius * 1.8 + 32.0).round() as i32,
-            Self::Celsius => celsius.round() as i32,
-        }
+        self.temperature(celsius).round() as i32
     }
 
     pub fn speed(self, kmh: f64) -> f64 {

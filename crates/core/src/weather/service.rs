@@ -7,9 +7,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::engine::Engine;
 use super::location::{Locate, LocateError, Location, Place, find_places};
-use super::types::Report;
+use super::types::{Report, Units};
+use super::values::values;
 use crate::fetch::{Fetch, FetchError};
 use crate::paths::Paths;
+use crate::widget::Value;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
@@ -82,6 +84,28 @@ impl Weather {
         match state {
             State::Ready(report) => State::Ready(Box::new(report.at(now()))),
             other => other,
+        }
+    }
+
+    /// Everything under `weather` in docs/widgets.md. Empty until there is some weather.
+    pub fn values(&self, units: Units) -> Value {
+        let (state, chosen) = {
+            let inner = self.shared.lock();
+            (inner.state.clone(), inner.chosen.clone())
+        };
+        let State::Ready(report) = state else { return Value::Nothing };
+        let name = match &chosen {
+            Location::Place(place) => Some(place.name.as_str()),
+            _ => None,
+        };
+        values(&report, name, units, now())
+    }
+
+    /// Texts and links that must be shown next to the weather, see [`Report::credits`].
+    pub fn credits(&self) -> Vec<(&'static str, &'static str)> {
+        match &self.shared.lock().state {
+            State::Ready(report) => report.credits(),
+            _ => Vec::new(),
         }
     }
 
@@ -220,6 +244,9 @@ mod tests {
         told.recv_timeout(Duration::from_secs(20)).unwrap();
         let State::Ready(report) = weather.state() else { panic!() };
         assert_eq!((report.current.temp, report.age_text(now()).as_str()), (-1.1, "just now"));
+
+        assert_eq!(weather.values(Units::Celsius).at("temp").as_deref(), Some(&Value::Number(-1.1)));
+        assert_eq!(weather.credits().len(), 1);
 
         let (found, places) = mpsc::channel();
         weather.search("Grand Marais", move |result| {

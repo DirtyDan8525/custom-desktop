@@ -17,7 +17,9 @@
 //! Service only if the place may be in the US), and town searches go to Open-Meteo. Nothing else
 //! is sent, and nothing at all until a location is set.
 //!
-//! Widgets use [`Weather`]: `start`, `state`, `set_location`, `wake` and `search`.
+//! How to use it: [`Weather::start`] once, [`Weather::values`] for what the widgets show (see
+//! docs/widgets.md), and [`Weather::credits`] for the links that go next to it. Besides those
+//! there are `set_location`, `search`, `wake`, and `state` for everything in detail.
 
 mod engine;
 mod json;
@@ -30,8 +32,10 @@ mod service;
 mod sun;
 mod time;
 mod types;
+mod values;
 
 pub use location::{Coords, Locate, LocateError, Location, Place, find_places};
 pub use service::{State, Weather};
 pub use time::Date;
 pub use types::{Condition, Current, Day, Hour, Report, Source, Units, Wind};
+pub use values::values;

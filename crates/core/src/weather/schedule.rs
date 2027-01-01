@@ -34,10 +34,6 @@ impl Schedule {
         if self.due(now) { 0 } else { self.next - now }
     }
 
-    pub fn is_first_failure(&self) -> bool {
-        self.failures == 1
-    }
-
     /// Next time in 14 to 16 minutes.
     pub fn succeeded(&mut self, now: i64, luck: f64) {
         self.failures = 0;

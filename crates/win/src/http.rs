@@ -6,13 +6,12 @@ use std::time::{Duration, Instant};
 
 use cd_core::fetch::{Fetch, FetchError};
 use windows::Win32::Networking::WinHttp::{
-    URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
-    WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_AUTHENTICATION, WINHTTP_DISABLE_COOKIES,
-    WINHTTP_FLAG_SECURE, WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_OPTION_DECOMPRESSION,
-    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER,
-    WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen,
-    WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
-    WinHttpSetOption, WinHttpSetTimeouts,
+    URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_DECOMPRESSION_FLAG_GZIP,
+    WINHTTP_DISABLE_AUTHENTICATION, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
+    WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_DISABLE_FEATURE,
+    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle,
+    WinHttpConnect, WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows::core::{Error, HSTRING, PCWSTR, PWSTR, w};
 
@@ -36,7 +35,7 @@ unsafe impl Sync for Handle {}
 
 impl Handle {
     fn new(raw: *mut c_void) -> Result<Self, FetchError> {
-        if raw.is_null() { Err(offline(Error::from_thread())) } else { Ok(Self(raw)) }
+        if raw.is_null() { Err(problem(Error::from_thread())) } else { Ok(Self(raw)) }
     }
 }
 
@@ -46,13 +45,16 @@ impl Drop for Handle {
     }
 }
 
-fn offline(error: Error) -> FetchError {
+/// Only network trouble counts as offline. Anything else points to a mistake, and calling that
+/// offline would hide it.
+fn problem(error: Error) -> FetchError {
+    let code = error.code().0 as u32;
     // The messages for these codes are not in the usual place, so only the number is useful.
-    FetchError::Offline(format!("code {}", error.code().0 & 0xFFFF))
-}
-
-fn step(at: &str, error: Error) -> FetchError {
-    FetchError::Offline(format!("{at}: {:#x}", error.code().0))
+    match (code >> 16, code & 0xFFFF) {
+        // Windows' own network errors, and those of its web client
+        (0x8007, number @ 10_000..13_000) => FetchError::Offline(format!("code {number}")),
+        _ => FetchError::Bad(format!("the download failed with {code:#x}")),
+    }
 }
 
 /// Keep one for as long as the app runs, so that connections can be used again.
@@ -68,18 +70,15 @@ impl Http {
 
     /// `limit` is the biggest answer to accept, in bytes, after unpacking.
     pub fn with_limit(limit: usize) -> Result<Self, FetchError> {
-        Self::with(limit, WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE)
-    }
-
-    pub fn with(limit: usize, unpack: u32) -> Result<Self, FetchError> {
         let agent = HSTRING::from(USER_AGENT);
         let proxy = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
         let session = unsafe { WinHttpOpen(&agent, proxy, PCWSTR::null(), PCWSTR::null(), 0) };
         let session = Handle::new(session)?;
         unsafe { WinHttpSetTimeouts(session.0, CONNECT_MS, CONNECT_MS, ANSWER_MS, ANSWER_MS) }
-            .map_err(offline)?;
-        // Makes answers many times smaller. Without it everything still works.
-        let _ = set(&session, WINHTTP_OPTION_DECOMPRESSION, unpack);
+            .map_err(problem)?;
+        // Makes answers many times smaller. Without it everything still works. Only gzip: servers
+        // disagree on what "deflate" is, and Windows cannot unpack the kind that Open-Meteo sends.
+        let _ = set(&session, WINHTTP_OPTION_DECOMPRESSION, WINHTTP_DECOMPRESSION_FLAG_GZIP);
         Ok(Self { session, limit })
     }
 }
@@ -166,26 +165,12 @@ impl Fetch for Http {
             WINHTTP_OPTION_DISABLE_FEATURE,
             WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES,
         )
-        .map_err(offline)?;
+        .map_err(problem)?;
         unsafe {
-            WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|e| step("send", e))?;
-            WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|e| step("receive", e))?;
+            WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(problem)?;
+            WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(problem)?;
         }
 
-        let mut raw = vec![0u16; 4096];
-        let mut size = 8192u32;
-        // 22 is WINHTTP_QUERY_RAW_HEADERS_CRLF
-        let _ = unsafe {
-            WinHttpQueryHeaders(
-                request.0,
-                22,
-                PCWSTR::null(),
-                Some(raw.as_mut_ptr().cast()),
-                &mut size,
-                std::ptr::null_mut(),
-            )
-        };
-        println!("{}", String::from_utf16_lossy(&raw[..size as usize / 2]));
         let code = number(&request, WINHTTP_QUERY_STATUS_CODE).unwrap_or(0) as u16;
         if code != 200 {
             return Err(FetchError::Status {
@@ -200,7 +185,7 @@ impl Fetch for Http {
             let mut got = 0;
             unsafe {
                 WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut got)
-                    .map_err(|e| step(&format!("read after {}", body.len()), e))?;
+                    .map_err(problem)?;
             }
             if got == 0 {
                 return Ok(body);
