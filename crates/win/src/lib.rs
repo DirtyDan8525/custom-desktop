@@ -3,8 +3,12 @@
 
 pub mod autostart;
 pub mod instance;
+pub mod media;
+pub mod radios;
 pub mod taskbar;
+pub mod volume;
 pub mod watch;
+mod worker;
 
 /// The hidden window's class name, which is how `--quit` finds the running app.
 pub const WINDOW_CLASS: windows::core::PCWSTR = windows::core::w!("CustomDesktop.Main");

@@ -3,7 +3,9 @@
 pub mod exit;
 pub mod logfile;
 pub mod marker;
+pub mod notch;
 pub mod paths;
+pub mod private;
 pub mod restart;
 pub mod settings;
 pub mod supervise;
