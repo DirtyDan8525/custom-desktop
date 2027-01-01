@@ -51,6 +51,10 @@ fn offline(error: Error) -> FetchError {
     FetchError::Offline(format!("code {}", error.code().0 & 0xFFFF))
 }
 
+fn step(at: &str, error: Error) -> FetchError {
+    FetchError::Offline(format!("{at}: {:#x}", error.code().0))
+}
+
 /// Keep one for as long as the app runs, so that connections can be used again.
 pub struct Http {
     session: Handle,
@@ -64,6 +68,10 @@ impl Http {
 
     /// `limit` is the biggest answer to accept, in bytes, after unpacking.
     pub fn with_limit(limit: usize) -> Result<Self, FetchError> {
+        Self::with(limit, WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE)
+    }
+
+    pub fn with(limit: usize, unpack: u32) -> Result<Self, FetchError> {
         let agent = HSTRING::from(USER_AGENT);
         let proxy = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
         let session = unsafe { WinHttpOpen(&agent, proxy, PCWSTR::null(), PCWSTR::null(), 0) };
@@ -71,7 +79,6 @@ impl Http {
         unsafe { WinHttpSetTimeouts(session.0, CONNECT_MS, CONNECT_MS, ANSWER_MS, ANSWER_MS) }
             .map_err(offline)?;
         // Makes answers many times smaller. Without it everything still works.
-        let unpack = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
         let _ = set(&session, WINHTTP_OPTION_DECOMPRESSION, unpack);
         Ok(Self { session, limit })
     }
@@ -161,8 +168,8 @@ impl Fetch for Http {
         )
         .map_err(offline)?;
         unsafe {
-            WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(offline)?;
-            WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(offline)?;
+            WinHttpSendRequest(request.0, None, None, 0, 0, 0).map_err(|e| step("send", e))?;
+            WinHttpReceiveResponse(request.0, std::ptr::null_mut()).map_err(|e| step("receive", e))?;
         }
 
         let code = number(&request, WINHTTP_QUERY_STATUS_CODE).unwrap_or(0) as u16;
@@ -179,7 +186,7 @@ impl Fetch for Http {
             let mut got = 0;
             unsafe {
                 WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut got)
-                    .map_err(offline)?;
+                    .map_err(|e| step(&format!("read after {}", body.len()), e))?;
             }
             if got == 0 {
                 return Ok(body);

@@ -52,3 +52,19 @@ fn open_meteo_answers() {
     println!("{answer:?}");
     assert!(answer.unwrap().contains("temperature_2m"));
 }
+
+#[test]
+fn compare() {
+    for host in ["api", "geocoding-api"] {
+        for unpack in [0, 1, 2, 3, 3, 1] {
+            let http = Http::with(1 << 20, unpack).unwrap();
+            let url = if host == "api" {
+                "https://api.open-meteo.com/v1/forecast?latitude=46.79&longitude=-92.1&current=temperature_2m"
+            } else {
+                "https://geocoding-api.open-meteo.com/v1/search?name=Duluth"
+            };
+            println!("{host} {unpack}: {:?}", http.get(url).map(|body| body.len()));
+        }
+    }
+    panic!("show the output");
+}
