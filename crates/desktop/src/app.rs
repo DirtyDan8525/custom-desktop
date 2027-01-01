@@ -165,11 +165,11 @@ fn save_pins(pins: Vec<String>) {
 
 fn apply(settings: &Settings) {
     match (settings.dock.enabled, dock::is_open()) {
-        (true, true) => dock::apply(&settings.dock),
+        (true, true) => dock::apply(&settings.dock, &settings.look),
         (false, true) => dock::close(),
         (true, false) => {
             let opened = unsafe { GetModuleHandleW(None) }
-                .and_then(|module| dock::open(module.into(), &settings.dock, save_pins));
+                .and_then(|module| dock::open(module.into(), &settings.dock, &settings.look, save_pins));
             if let Err(error) = opened {
                 log::error!("could not open the dock: {error}");
             }

@@ -21,6 +21,9 @@ function Log-Has([string]$Name, [string]$Text) {
     (Test-Path $file) -and (Select-String -Path $file -SimpleMatch $Text -Quiet)
 }
 
+$theme = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+Write-Host "transparency effects were: $((Get-ItemProperty $theme -ErrorAction SilentlyContinue).EnableTransparency)"
+Set-ItemProperty $theme EnableTransparency 1 -Type DWord
 Start-Process $app
 Wait-Until "the app and its guard start" { (Guard) -and (Log-Has desktop "started") }
 Wait-Until "a settings file is created" { Test-Path "$data/settings.toml" }
@@ -54,7 +57,7 @@ function Dock-Rect { $r = New-Object Ui+Rect; [Ui]::GetWindowRect((Dock), [ref]$
 function Screenshot([string]$Name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object Drawing.Bitmap $b.Width, $b.Height
-    try { [Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); New-Item -ItemType Directory -Force shots | Out-Null; $image.Save("$PWD/shots/$Name.png") } catch { Write-Host "no screenshot: $_" }
+    try { [Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); New-Item -ItemType Directory -Force shots | Out-Null; $image.Save("$PWD/shots/$Name.png"); $d = Dock-Rect; $c = $image.Clone([Drawing.Rectangle]::FromLTRB([Math]::Max(0, $d.L - 60), [Math]::Max(0, $d.T - 40), [Math]::Min($b.Width, $d.R + 60), $b.Height), $image.PixelFormat); $m = New-Object IO.MemoryStream; $c.Save($m, [Drawing.Imaging.ImageFormat]::Png); Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))" } catch { Write-Host "no screenshot: $_" }
 }
 Wait-Until "the dock window exists" { (Dock) -ne [IntPtr]::Zero }
 $before = Dock-Rect
