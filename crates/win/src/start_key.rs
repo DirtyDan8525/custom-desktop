@@ -362,6 +362,7 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
         GetSystemMetrics, PM_REMOVE, PeekMessageW, SM_CXSCREEN, SM_CYSCREEN, SWP_NOZORDER,
         SetForegroundWindow, SetWindowPos, WM_APP, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
@@ -420,6 +421,14 @@ mod tests {
         String::from_utf16_lossy(&class[..length.max(0) as usize])
     }
 
+    fn close_windows_menu() {
+        if front() == "Windows.UI.Core.CoreWindow" {
+            tap(&[VK_ESCAPE]);
+        }
+        wait(500);
+        report(&format!("in front after closing the menu of Windows: {:?}", front()));
+    }
+
     /// Presses the real Windows key, so it only runs where nobody is working.
     #[test]
     fn with_real_key_presses() {
@@ -460,11 +469,12 @@ mod tests {
         resize(height / 2);
         wait(u64::from(LOOK_AGAIN_MS) + 500);
         assert_eq!(tap(&[VK_LWIN]), 1, "after leaving full screen");
-        // It fills the screen again. Now the key opens the menu of Windows, so this comes last.
+        // It fills the screen again.
         resize(height);
         assert!(full_screen());
         assert_eq!(tap(&[VK_LWIN]), 0, "in a game");
         report(&format!("in front after the key in a game: {:?}", front()));
+        close_windows_menu();
         let _ = unsafe { DestroyWindow(game) };
         wait(500);
 
@@ -474,9 +484,12 @@ mod tests {
         send(&[(VK_LWIN, true)], 0);
         assert_eq!(wait(1000), 0, "while hanging");
         report(&format!("in front after hanging: {:?}", front()));
+        close_windows_menu();
 
         drop(key);
         assert_eq!(tap(&[VK_LWIN]), 0, "switched off");
+        // Left open, it would be in the way of whatever runs next.
+        close_windows_menu();
         let _ = unsafe { DestroyWindow(menu) };
     }
 
