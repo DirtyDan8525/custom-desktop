@@ -230,21 +230,32 @@ fn read(input: HRAWINPUT) -> Option<Press> {
         return None;
     }
     let key = unsafe { raw.data.keyboard };
-    #[cfg(test)]
-    eprintln_raw(&key);
     let up = u32::from(key.Flags) & RI_KEY_BREAK != 0;
     let right = key.VKey == VK_RWIN.0;
     match VIRTUAL_KEY(key.VKey) {
         NO_KEY if key.ExtraInformation == OURS => (!up).then_some(Press::Ours),
         // Some keyboards send this along with other keys. It means nothing.
         VIRTUAL_KEY(0xFF) => None,
-        VK_LWIN | VK_RWIN if up => Some(Press::Up { right }),
+        VK_LWIN | VK_RWIN if up => Some(Press::Up { right, others: any_held() }),
         VK_LWIN | VK_RWIN => {
-            let held = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(key.0.into()) } < 0;
-            Some(Press::Down { right, others: held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU) })
+            let others = held(VK_CONTROL) || held(VK_SHIFT) || held(VK_MENU);
+            Some(Press::Down { right, others })
         }
-        _ => (!up).then_some(Press::Other),
+        _ => Some(Press::Other),
     }
+}
+
+fn held(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(key.0.into()) < 0 }
+}
+
+/// Whether any key is down now, apart from the Windows keys, our own, and the buttons of mice (below 8)
+/// and game controllers (C3 to DA).
+fn any_held() -> bool {
+    (0x08..0xFF)
+        .filter(|key| !(0xC3..=0xDA).contains(key))
+        .map(VIRTUAL_KEY)
+        .any(|key| ![VK_LWIN, VK_RWIN, NO_KEY].contains(&key) && held(key))
 }
 
 fn act(press: Press) {
@@ -326,14 +337,9 @@ fn fills(window: &RECT, monitor: &RECT) -> bool {
 }
 
 #[cfg(test)]
-fn eprintln_raw(key: &windows::Win32::UI::Input::RAWKEYBOARD) {
-    use std::io::Write;
-    let _ = writeln!(std::io::stderr(), "start key: raw {key:?}");
-}
-
-#[cfg(test)]
 mod tests {
     use std::io::Write;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -344,6 +350,9 @@ mod tests {
     use super::*;
 
     const TOGGLE: u32 = WM_APP + 7;
+
+    /// Windows allows one listener for the whole program, so these tests take turns.
+    static TURN: Mutex<()> = Mutex::new(());
 
     /// Straight to the output, so it is in the log of a passing test too.
     fn report(text: &str) {
@@ -397,6 +406,7 @@ mod tests {
         if std::env::var_os("CI").is_none() {
             return report("skipped, because it would press keys on this PC");
         }
+        let _turn = TURN.lock();
         let menu = window(WS_POPUP | WS_VISIBLE, 200, 100);
         let key = StartKey::listen(menu, TOGGLE).unwrap();
         wait(300);
@@ -410,6 +420,10 @@ mod tests {
         // F24 does nothing on any PC.
         let f24 = VIRTUAL_KEY(0x87);
         assert_eq!(tap(&[VK_LWIN, f24]), 0, "a shortcut");
+        for (key, up) in [(VK_LWIN, false), (f24, false), (VK_LWIN, true), (f24, true)] {
+            send(&[(key, up)], 0);
+            assert_eq!(wait(80), 0, "a shortcut with the Windows key released first");
+        }
         assert_eq!(tap(&[VK_SHIFT, VK_LWIN]), 0, "after Shift");
         assert_eq!(tap(&[VK_LWIN]), 1, "alone again");
 
@@ -439,6 +453,7 @@ mod tests {
 
     #[test]
     fn can_be_switched_on_and_off() {
+        let _turn = TURN.lock();
         // Window messages for no window fail, and that is fine here.
         drop(StartKey::listen(HWND::default(), TOGGLE).unwrap());
     }

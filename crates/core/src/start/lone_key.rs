@@ -16,7 +16,8 @@ pub enum Press {
     },
     /// The press we made ourselves.
     Ours,
-    /// Any other key going down.
+    /// Any other key going down or up. Windows keeps the first to itself when the key belongs to a
+    /// shortcut, so often only the second arrives.
     Other,
 }
 
@@ -49,8 +50,8 @@ impl LoneKey {
                 self.alone = None;
             }
             Press::Ours => self.covered = true,
-            Press::Up { right } => {
-                let lone = self.alone.take() == Some(right);
+            Press::Up { right, others } => {
+                let lone = self.alone.take() == Some(right) && !others;
                 if lone && self.covered {
                     return Action::Toggle;
                 }
@@ -65,7 +66,7 @@ mod tests {
     use super::*;
 
     const DOWN: Press = Press::Down { right: false, others: false };
-    const UP: Press = Press::Up { right: false };
+    const UP: Press = Press::Up { right: false, others: false };
 
     /// How often our menu would open or close.
     fn toggles(presses: &[Press]) -> usize {
@@ -78,7 +79,11 @@ mod tests {
         assert_eq!(toggles(&[DOWN, Press::Ours, UP]), 1);
         assert_eq!(toggles(&[DOWN, Press::Ours, UP, DOWN, Press::Ours, UP]), 2);
         assert_eq!(toggles(&[DOWN, Press::Ours, DOWN, Press::Ours, UP]), 1);
-        let right = [Press::Down { right: true, others: false }, Press::Ours, Press::Up { right: true }];
+        let right = [
+            Press::Down { right: true, others: false },
+            Press::Ours,
+            Press::Up { right: true, others: false },
+        ];
         assert_eq!(toggles(&right), 1);
     }
 
@@ -86,6 +91,8 @@ mod tests {
     fn shortcuts_do_not() {
         assert_eq!(toggles(&[DOWN, Press::Ours, Press::Other, UP]), 0);
         assert_eq!(toggles(&[DOWN, Press::Other, Press::Ours, UP]), 0);
+        // Win+E with the Windows key released first, where Windows kept the E to itself.
+        assert_eq!(toggles(&[DOWN, Press::Ours, Press::Up { right: false, others: true }, Press::Other]), 0);
         assert_eq!(toggles(&[Press::Down { right: false, others: true }, UP]), 0);
         assert_eq!(toggles(&[DOWN, Press::Ours, Press::Down { right: true, others: false }, UP]), 0);
     }
