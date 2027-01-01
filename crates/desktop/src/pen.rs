@@ -133,6 +133,10 @@ pub const fn light(strength: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: strength }
 }
 
+pub const fn gray(part: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { r: part, g: part, b: part, a: 1.0 }
+}
+
 /// For things on top of something white.
 pub const DARK: D2D1_COLOR_F = D2D1_COLOR_F { r: 0.07, g: 0.08, b: 0.11, a: 1.0 };
 
@@ -180,10 +184,9 @@ impl<'a> Pen<'a> {
         }
     }
 
-    /// `place` is left, top, width and height.
-    pub fn picture(&self, picture: &Picture, place: (f32, f32, f32, f32), radius: f32) -> Result<()> {
-        let (x, y, width, height) = place;
-        let place = D2D_RECT_F { left: x, top: y, right: x + width, bottom: y + height };
+    /// Stretches it to fit. `strength` is 1 for solid.
+    pub fn picture(&self, picture: &Picture, rect: &Rect, radius: f32, strength: f32) -> Result<()> {
+        let place = area(rect);
         let about = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -203,10 +206,11 @@ impl<'a> Pen<'a> {
             )?;
             let smooth = D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;
             if radius <= 0.0 {
-                self.context.DrawBitmap(&bitmap, Some(&place), 1.0, smooth, None, None);
+                self.context.DrawBitmap(&bitmap, Some(&place), strength, smooth, None, None);
                 return Ok(());
             }
-            let stretch = Matrix3x2::scale(width / picture.width as f32, height / picture.height as f32);
+            let stretch =
+                Matrix3x2::scale(rect.width / picture.width as f32, rect.height / picture.height as f32);
             let brush = self.context.CreateBitmapBrush(
                 &bitmap,
                 Some(&D2D1_BITMAP_BRUSH_PROPERTIES1 {
@@ -215,8 +219,8 @@ impl<'a> Pen<'a> {
                     interpolationMode: smooth,
                 }),
                 Some(&D2D1_BRUSH_PROPERTIES {
-                    opacity: 1.0,
-                    transform: stretch * Matrix3x2::translation(x, y),
+                    opacity: strength,
+                    transform: stretch * Matrix3x2::translation(rect.x, rect.y),
                 }),
             )?;
             let shape = D2D1_ROUNDED_RECT { rect: place, radiusX: radius, radiusY: radius };

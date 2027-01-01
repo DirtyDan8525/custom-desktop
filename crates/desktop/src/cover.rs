@@ -42,8 +42,7 @@ pub fn decode(file: &[u8], size: u32) -> Result<Picture> {
             Width: size as i32,
             Height: size as i32,
         };
-        let mut picture =
-            Picture { width: size, height: size, pixels: vec![0; (size * size * 4) as usize] };
+        let mut picture = Picture { width: size, height: size, pixels: vec![0; (size * size * 4) as usize] };
         pixels.CopyPixels(&middle, size * 4, &mut picture.pixels)?;
         Ok(picture)
     }

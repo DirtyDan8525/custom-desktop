@@ -7,6 +7,7 @@ use std::ffi::c_void;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use cd_core::notch_layout::Rect;
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::System::DispatcherQueueController;
@@ -104,7 +105,7 @@ impl Graphics {
     }
 
     fn listen(&mut self) -> Result<()> {
-        unsafe extern "system" fn lost(_: *mut c_void, _: bool) {
+        unsafe extern "system" fn lost(_: *mut c_void, _: u8) {
             let _ = unsafe { PostMessageW(app::main_window(), GRAPHICS_LOST, WPARAM(0), LPARAM(0)) };
         }
         unsafe {
@@ -188,9 +189,8 @@ impl Studio {
         .ok();
         let compositor = Compositor::new()?;
         let graphics = Graphics::new()?;
-        let device = unsafe {
-            compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&graphics.drawing()?)?
-        };
+        let device =
+            unsafe { compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&graphics.drawing()?)? };
         Ok(Self {
             fonts: Fonts::new()?,
             compositor,
@@ -253,8 +253,8 @@ impl Studio {
 
     pub fn picture(&self, picture: &Picture) -> Result<CompositionDrawingSurface> {
         let surface = self.surface(picture.width, picture.height)?;
-        let whole = (0.0, 0.0, picture.width as f32, picture.height as f32);
-        self.paint(&surface, 1.0, |pen| pen.picture(picture, whole, 0.0))?;
+        let whole = Rect::new(0.0, 0.0, picture.width as f32, picture.height as f32);
+        self.paint(&surface, 1.0, |pen| pen.picture(picture, &whole, 0.0, 1.0))?;
         Ok(surface)
     }
 

@@ -2,26 +2,40 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use cd_core::{exit, logfile, paths::Paths, settings::Settings};
 use cd_win::{WINDOW_CLASS, autostart, instance::Instance, watch};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::POWERBROADCAST_SETTING;
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, MSG,
-    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL, WM_APP, WM_CLOSE,
-    WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, KillTimer,
+    MSG, PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SPI_SETDESKWALLPAPER, SW_SHOWNORMAL, SetTimer, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
+    WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::tray::{self, Choice};
-use crate::{apps, dock};
+use crate::{apps, dock, fullscreen, glass, notch, report, studio};
 
 /// Sent by the watcher thread when something in the settings folder changed.
 const SETTINGS_CHANGED: u32 = WM_APP + 2;
+
+/// Something that decides about the glass changed. Windows often says so several times.
+const LOOK_TIMER: usize = 2;
+const LOOK_DELAY: u32 = 300;
+/// Windows needs a moment after bigger changes, and can leave the glass black until it is set up
+/// once more.
+const SETTLE_TIMER: usize = 3;
+const SETTLE_DELAY: u32 = 1_500;
+const REPORT_TIMER: usize = 4;
+const REPORT_DELAY: u32 = 60_000;
 
 struct State {
     paths: Paths,
@@ -36,6 +50,18 @@ thread_local! {
 
 /// Windows broadcasts this when Explorer starts again after a crash.
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
+
+static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+/// Any thread may ask for this. `None` while starting.
+pub fn main_window() -> Option<HWND> {
+    let window = MAIN_WINDOW.load(Ordering::Relaxed);
+    (window != 0).then_some(HWND(window as _))
+}
+
+fn start_timer(timer: usize, delay: u32) {
+    unsafe { SetTimer(main_window(), timer, delay, None) };
+}
 
 pub fn start_guard() -> i32 {
     let started = std::env::current_exe()
@@ -115,8 +141,14 @@ fn message_loop(paths: Paths) -> windows::core::Result<()> {
             Some(module),
             None,
         )?;
+        MAIN_WINDOW.store(window.0 as isize, Ordering::Relaxed);
         tray::add(window);
+        glass::watch(window);
+        fullscreen::start();
         apply(&settings);
+        report::start_up();
+        start_timer(SETTLE_TIMER, SETTLE_DELAY);
+        start_timer(REPORT_TIMER, REPORT_DELAY);
 
         // A window handle is only a number, and PostMessage is safe from any thread.
         let target = window.0 as isize;
@@ -128,6 +160,8 @@ fn message_loop(paths: Paths) -> windows::core::Result<()> {
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
             DispatchMessageW(&message);
         }
+        fullscreen::stop();
+        notch::close();
         dock::close();
     }
     Ok(())
@@ -164,14 +198,28 @@ fn save_pins(pins: Vec<String>) {
 }
 
 fn apply(settings: &Settings) {
+    glass::set_look(&settings.look);
+    glass::decide();
     match (settings.dock.enabled, dock::is_open()) {
-        (true, true) => dock::apply(&settings.dock, &settings.look),
+        (true, true) => dock::apply(&settings.dock),
         (false, true) => dock::close(),
         (true, false) => {
             let opened = unsafe { GetModuleHandleW(None) }
-                .and_then(|module| dock::open(module.into(), &settings.dock, &settings.look, save_pins));
+                .and_then(|module| dock::open(module.into(), &settings.dock, save_pins));
             if let Err(error) = opened {
                 log::error!("could not open the dock: {error}");
+            }
+        }
+        (false, false) => {}
+    }
+    match (settings.notch.enabled, notch::is_open()) {
+        (true, true) => notch::apply(&settings.notch),
+        (false, true) => notch::close(),
+        (true, false) => {
+            let opened = unsafe { GetModuleHandleW(None) }
+                .and_then(|module| notch::open(module.into(), &settings.notch));
+            if let Err(error) = opened {
+                log::error!("could not open the notch: {error}");
             }
         }
         (false, false) => {}
@@ -214,6 +262,50 @@ fn reload_settings() {
     }
 }
 
+fn redraw_all() {
+    dock::redraw();
+    notch::redraw();
+}
+
+fn timer(timer: usize) {
+    let _ = unsafe { KillTimer(main_window(), timer) };
+    match timer {
+        fullscreen::TIMER => {
+            if fullscreen::check() {
+                dock::redraw();
+                notch::fullscreen_changed();
+            }
+        }
+        LOOK_TIMER => {
+            let blur_changed = glass::decide();
+            if glass::read_wallpaper() || blur_changed {
+                redraw_all();
+            }
+        }
+        SETTLE_TIMER => {
+            glass::decide();
+            glass::read_wallpaper();
+            dock::set_up_glass_again();
+            notch::set_up_glass_again();
+            redraw_all();
+            fullscreen::check_soon();
+            report::screens();
+        }
+        REPORT_TIMER => report::usage(),
+        _ => {}
+    }
+}
+
+/// Our own dock reserving space is also a "setting change", so only these count.
+fn is_about_looks(wparam: WPARAM, lparam: LPARAM) -> bool {
+    if wparam.0 as u32 == SPI_SETDESKWALLPAPER.0 {
+        return true;
+    }
+    wparam.0 == 0
+        && lparam.0 != 0
+        && unsafe { PCWSTR(lparam.0 as *const u16).to_string() }.is_ok_and(|name| name == "ImmersiveColorSet")
+}
+
 fn open(path: &Path) {
     let path = HSTRING::from(path);
     unsafe { ShellExecuteW(None, w!("open"), &path, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
@@ -226,6 +318,12 @@ fn choose(window: HWND, choice: Choice) {
     match choice {
         Choice::Settings => open(&paths.settings()),
         Choice::Logs => open(paths.root()),
+        Choice::RefreshGlass => {
+            log::info!("glass refreshed by hand");
+            glass::decide();
+            dock::rebuild();
+            notch::rebuild();
+        }
         Choice::Quit => {
             let _ = unsafe { DestroyWindow(window) };
         }
@@ -240,6 +338,33 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             }
         }
         SETTINGS_CHANGED => reload_settings(),
+        WM_TIMER => timer(wparam.0),
+        WM_DISPLAYCHANGE => {
+            dock::screens_changed();
+            notch::redraw();
+            fullscreen::check_soon();
+            start_timer(SETTLE_TIMER, SETTLE_DELAY);
+        }
+        WM_SETTINGCHANGE if is_about_looks(wparam, lparam) => {
+            start_timer(LOOK_TIMER, LOOK_DELAY);
+            start_timer(SETTLE_TIMER, SETTLE_DELAY);
+        }
+        WM_POWERBROADCAST => {
+            if wparam.0 as u32 == PBT_POWERSETTINGCHANGE && lparam.0 != 0 {
+                glass::power_changed(unsafe { &*(lparam.0 as *const POWERBROADCAST_SETTING) });
+            }
+            start_timer(LOOK_TIMER, LOOK_DELAY);
+            start_timer(SETTLE_TIMER, SETTLE_DELAY);
+            // Anything else would refuse the change.
+            return LRESULT(1);
+        }
+        studio::GRAPHICS_LOST => {
+            log::warn!("the graphics driver restarted, drawing again");
+            studio::revive();
+            glass::decide();
+            redraw_all();
+            start_timer(SETTLE_TIMER, SETTLE_DELAY);
+        }
         WM_DESTROY => {
             tray::remove(window);
             unsafe { PostQuitMessage(0) };
@@ -247,6 +372,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         _ if Some(&message) == TASKBAR_CREATED.get() => {
             tray::add(window);
             dock::explorer_restarted();
+            start_timer(SETTLE_TIMER, SETTLE_DELAY);
         }
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }

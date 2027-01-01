@@ -19,8 +19,7 @@ pub fn time() -> String {
     unsafe {
         let own = GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut pattern)) > 0;
         let pattern = if own { PCWSTR(pattern.as_ptr()) } else { PCWSTR::null() };
-        let length =
-            GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), None, pattern, Some(&mut buffer));
+        let length = GetTimeFormatEx(PCWSTR::null(), TIME_FORMAT_FLAGS(0), None, pattern, Some(&mut buffer));
         text(&buffer, length)
     }
 }
