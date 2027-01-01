@@ -1,0 +1,7 @@
+# Only the time and the date, straight on the wallpaper.
+type = "column"
+padding = "4%"
+children = [
+  { type = "text", text = "{time:clock}", font = "display", weight = 600, size = "100%", color = "{settings.color}", align = "center", grow = 1 },
+  { type = "text", text = "{time:dddd, d MMMM}", size = "13%", min_size = 11, color = "soft", align = "center", when = { value = "{settings.show_date}", taller_than = 90, wider_than = 130 } },
+]

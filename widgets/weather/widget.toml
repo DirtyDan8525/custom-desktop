@@ -1,0 +1,11 @@
+format = 1
+id = "weather"
+name = "Weather"
+needs = ["weather"]
+size = { minimum = [56, 40], default = [340, 190], maximum = [1000, 700] }
+
+looks = [
+  { id = "simple", name = "Simple", file = "simple.toml", size = [110, 64] },
+  { id = "days", name = "Coming days", file = "days.toml" },
+  { id = "picture", name = "Large picture", file = "picture.toml", size = [220, 240] },
+]

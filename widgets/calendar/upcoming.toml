@@ -1,0 +1,17 @@
+# The next events. More of them when it is taller.
+type = "column"
+padding = "7%"
+gap = "3%"
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "text", text = "{time:dddd d MMMM}", size = 15, weight = 600, color = "accent", when = { taller_than = 120, wider_than = 130 } },
+  { type = "text", text = "Nothing planned", size = 14, color = "soft", grow = 1, align = "center", when = { not = "{calendar.events}" } },
+  { type = "repeat", each = "{calendar.events}", layout = "column", item_min = 38, item_max = 48, gap = 6, grow = 1, when = { value = "{calendar.events}" }, item = { type = "row", gap = 10, children = [
+    { type = "shape", width = 4, fill = "{item.color}", radius = "50%" },
+    { type = "column", grow = 1, justify = "center", children = [
+      { type = "text", text = "{item.title}", size = 14, min_size = 12, weight = 600 },
+      { type = "text", text = "{item.day}  {item.start:clock}{item.note}", size = 12, min_size = 11, color = "soft" },
+    ] },
+  ] } },
+]

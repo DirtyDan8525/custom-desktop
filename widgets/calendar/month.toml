@@ -1,0 +1,27 @@
+# One date when small, the whole month when larger.
+type = "stack"
+padding = "6%"
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "column", when = { narrower_than = 150 }, children = [
+    { type = "text", text = "{time:ddd}", size = "24%", color = "accent", weight = 600, align = "center" },
+    { type = "text", text = "{time:d}", font = "display", size = "70%", weight = 600, align = "center", grow = 1 },
+  ] },
+  { type = "column", when = { wider_than = 150, shorter_than = 150 }, children = [
+    { type = "text", text = "{time:dddd}", size = "24%", color = "accent", weight = 600, align = "center" },
+    { type = "text", text = "{time:d MMMM}", font = "display", size = "50%", weight = 600, align = "center", grow = 1 },
+  ] },
+  { type = "column", gap = "2%", when = { wider_than = 150, taller_than = 150 }, children = [
+    { type = "text", text = "{calendar.month.name} {calendar.month.year}", size = "8%", weight = 600, when = { taller_than = 190 } },
+    { type = "repeat", each = "{calendar.month.weekdays}", layout = "grid", columns = 7, height = "9%", item = { type = "text", text = "{item}", size = "5%", color = "faint", align = "center" } },
+    { type = "repeat", each = "{calendar.month.days}", layout = "grid", columns = 7, grow = 1, item = { type = "stack", children = [
+      { type = "shape", shape = "circle", fill = "accent", when = { value = "{item.today}" } },
+      { type = "text", text = "{item.number}", size = "6%", color = "on_accent", weight = 700, align = "center", when = { value = "{item.today}" } },
+      { type = "text", text = "{item.number}", size = "6%", color = "faint", align = "center", when = { value = "{item.other}", not = "{item.today}" } },
+      { type = "text", text = "{item.number}", size = "6%", align = "center", when = { not = "{item.other}", value = "{item.today}", is = "No" } },
+      # A dot for a day with something on it.
+      { type = "column", justify = "end", align = "center", when = { value = "{item.busy}", not = "{item.today}", wider_than = 220 }, children = [{ type = "shape", shape = "circle", width = 4, fill = "{item.color}" }] },
+    ] } },
+  ] },
+]

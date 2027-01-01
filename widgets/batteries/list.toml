@@ -1,0 +1,17 @@
+# One line per device.
+type = "column"
+padding = "8%"
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "text", text = "No batteries", size = 13, color = "soft", align = "center", grow = 1, when = { not = "{batteries.devices}" } },
+  { type = "repeat", each = "{batteries.devices}", item_min = 28, item_max = 44, gap = 6, grow = 1, when = { value = "{batteries.devices}" }, item = { type = "row", gap = 10, align = "center", children = [
+    { type = "icon", icon = "{item.kind}", size = 20 },
+    { type = "column", grow = 1, justify = "center", gap = 3, when = { wider_than = 150 }, children = [
+      { type = "text", text = "{item.name}", size = 13, min_size = 12 },
+      { type = "shape", shape = "bar", to = "{item.level}", fill = "panel", radius = "50%", height = 5 },
+    ] },
+    { type = "icon", icon = "charging", size = 14, color = "accent", when = { value = "{item.charging}", wider_than = 110 } },
+    { type = "text", text = "{item.level:0%|--}", size = 13, weight = 600, width = 38, align = "end" },
+  ] } },
+]

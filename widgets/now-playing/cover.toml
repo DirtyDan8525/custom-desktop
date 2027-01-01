@@ -1,0 +1,24 @@
+# A large cover with the song below it.
+type = "column"
+padding = "6%"
+gap = "4%"
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "stack", grow = 1, children = [
+    { type = "stack", aspect = 1, fill = "panel", radius = "6%", shadow = true, children = [
+      { type = "icon", icon = "music", size = "30%", color = "faint", when = { not = "{media.cover}" } },
+      { type = "image", image = "{media.cover}", radius = "6%" },
+    ] },
+  ] },
+  { type = "column", gap = 2, when = { taller_than = 130, wider_than = 90 }, children = [
+    { type = "text", text = "{media.title|Nothing playing}", size = "8%", min_size = "7%", weight = 600, align = "center" },
+    { type = "text", text = "{media.artist}", size = "6.5%", min_size = "6%", color = "soft", align = "center" },
+  ] },
+  { type = "row", height = 28, justify = "center", gap = 20, when = { value = "{settings.buttons}", taller_than = 230, wider_than = 150 }, children = [
+    { type = "icon", icon = "previous", size = 20, action = "previous" },
+    { type = "icon", icon = "pause", size = 24, action = "play_pause", when = { value = "{media.playing}" } },
+    { type = "icon", icon = "play", size = 24, action = "play_pause", when = { not = "{media.playing}" } },
+    { type = "icon", icon = "next", size = 20, action = "next" },
+  ] },
+]
