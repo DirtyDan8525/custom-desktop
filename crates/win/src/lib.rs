@@ -4,6 +4,7 @@
 pub mod autostart;
 pub mod installed;
 pub mod instance;
+pub mod start_key;
 pub mod taskbar;
 pub mod watch;
 

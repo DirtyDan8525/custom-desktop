@@ -11,6 +11,7 @@ pub struct Settings {
     /// Start when you sign in to Windows.
     pub start_with_windows: bool,
     pub dock: Dock,
+    pub start: Start,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +43,23 @@ impl Default for Dock {
             pinned: Vec::new(),
             pins_imported: false,
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Start {
+    /// Open our Start menu with the Windows key. Off, the key belongs to Windows.
+    pub windows_key: bool,
+    /// Show pinned apps. Off hides them without forgetting them.
+    pub show_pinned: bool,
+    /// Pinned apps, by the id Windows gives them.
+    pub pinned: Vec<String>,
+}
+
+impl Default for Start {
+    fn default() -> Self {
+        Self { windows_key: false, show_pinned: true, pinned: Vec::new() }
     }
 }
 
@@ -109,6 +127,13 @@ mod tests {
         let settings = Settings::parse("[dock]\ngap = 20\n").unwrap();
         assert_eq!(settings.dock.gap, 20);
         assert_eq!(settings.dock.icon_size, Dock::default().icon_size);
+    }
+
+    #[test]
+    fn the_windows_key_is_only_taken_when_asked() {
+        assert!(!Settings::default().start.windows_key);
+        assert!(!Settings::parse("[start]\npinned = [\"Steam\"]\n").unwrap().start.windows_key);
+        assert!(Settings::parse("[start]\nwindows_key = true\n").unwrap().start.windows_key);
     }
 
     #[test]

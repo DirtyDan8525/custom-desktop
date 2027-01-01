@@ -134,6 +134,14 @@ impl Index {
         usage.most_used(now, limit, keep).into_iter().filter_map(|id| self.get(id)).collect()
     }
 
+    /// The apps opened last, without the pinned ones.
+    pub fn recent(&self, usage: &Usage, pinned: &[String], limit: usize) -> Vec<&Entry> {
+        let keep = |id: &str| {
+            self.get(id).is_some_and(|entry| entry.kind == Kind::App) && !pinned.iter().any(|pin| pin == id)
+        };
+        usage.recent(limit, keep).into_iter().filter_map(|id| self.get(id)).collect()
+    }
+
     /// The best results first. Nothing typed finds nothing.
     ///
     /// The same text always gives the same order, and equal matches are ordered by things that do
@@ -391,6 +399,8 @@ mod tests {
         usage.opened("ms-settings:display", NOW);
         let top = index.most_used(&usage, &["Steam!App".into()], NOW, 5);
         assert_eq!(top.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(), ["Spotify", "Excel"]);
+        let recent = index.recent(&usage, &[], 2);
+        assert_eq!(recent.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(), ["Excel", "Spotify"]);
         assert!(index.get("Removed!App").is_none());
     }
 

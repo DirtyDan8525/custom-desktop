@@ -56,6 +56,13 @@ impl Usage {
         list
     }
 
+    /// Last opened first.
+    pub fn recent(&self, limit: usize, keep: impl Fn(&str) -> bool) -> Vec<&str> {
+        let mut list: Vec<_> = self.opened.iter().filter(|(id, _)| keep(id)).collect();
+        list.sort_by(|a, b| b.1.last.cmp(&a.1.last).then(a.0.cmp(b.0)));
+        list.into_iter().take(limit).map(|(id, _)| id.as_str()).collect()
+    }
+
     fn ranked(&self, now: u64) -> Vec<&str> {
         let mut list: Vec<_> = self.opened.iter().map(|(id, opened)| (opened.at(now), id.as_str())).collect();
         list.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
@@ -186,6 +193,15 @@ mod tests {
         }
         assert_eq!(usage.most_used(NOW, 5, |id| id != "a"), ["b", "c"]);
         assert_eq!(usage.most_used(NOW, 1, |_| true), ["a"]);
+    }
+
+    #[test]
+    fn recent_is_about_time_only() {
+        let mut usage = Usage::default();
+        (0..9).for_each(|_| usage.opened("often", NOW));
+        usage.opened("later", NOW + 60);
+        usage.opened("gone", NOW + 90);
+        assert_eq!(usage.recent(5, |id| id != "gone"), ["later", "often"]);
     }
 
     #[test]
