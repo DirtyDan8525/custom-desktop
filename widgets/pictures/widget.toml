@@ -1,0 +1,14 @@
+format = 1
+id = "pictures"
+name = "Pictures"
+needs = ["pictures"]
+size = { minimum = [64, 64], default = [280, 280], maximum = [1600, 1200] }
+
+looks = [
+  { id = "pile", name = "Pile of photos", file = "pile.toml" },
+  { id = "bubble", name = "Bubble", file = "bubble.toml", size = [180, 180] },
+]
+
+settings = [
+  { id = "round", name = "Round", type = "toggle", default = false },
+]

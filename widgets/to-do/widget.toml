@@ -1,0 +1,6 @@
+format = 1
+id = "to-do"
+name = "To do"
+needs = ["tasks"]
+size = { minimum = [80, 56], default = [260, 240], maximum = [800, 1200] }
+looks = [{ id = "list", name = "List", file = "list.toml" }]

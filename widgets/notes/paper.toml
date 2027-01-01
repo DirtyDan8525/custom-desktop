@@ -1,0 +1,10 @@
+# One text that you can click and type in.
+type = "stack"
+padding = "9%"
+fill = "paper"
+radius = 4
+shadow = true
+children = [
+  { type = "text", text = "{notes.text|Click to write}", size = 15, min_size = 11, lines = 100, color = "ink", valign = "start", action = "edit", when = { value = "{settings.size}", is = "Normal" } },
+  { type = "text", text = "{notes.text|Click to write}", size = 24, min_size = 15, lines = 100, color = "ink", valign = "start", action = "edit", when = { value = "{settings.size}", is = "Large" } },
+]

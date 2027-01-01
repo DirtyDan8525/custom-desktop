@@ -1,0 +1,12 @@
+# The temperature, and a picture of the weather when there is room.
+type = "row"
+align = "center"
+justify = "center"
+gap = "8%"
+padding = "10%"
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "icon", icon = "{weather.icon}", size = "70%", when = { wider_than = 90 } },
+  { type = "text", text = "{weather.temp:0|--}\u00b0", font = "display", weight = 600, size = "70%", align = "center", grow = 1 },
+]

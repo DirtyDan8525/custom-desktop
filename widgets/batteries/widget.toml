@@ -1,0 +1,10 @@
+format = 1
+id = "batteries"
+name = "Batteries"
+needs = ["batteries"]
+size = { minimum = [64, 48], default = [260, 170], maximum = [900, 900] }
+
+looks = [
+  { id = "list", name = "List", file = "list.toml" },
+  { id = "tiles", name = "Tiles", file = "tiles.toml", size = [300, 110] },
+]

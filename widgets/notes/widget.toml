@@ -1,0 +1,12 @@
+format = 1
+id = "notes"
+name = "Sticky note"
+needs = ["notes"]
+size = { minimum = [80, 64], default = [220, 220], maximum = [1000, 1000] }
+looks = [
+  { id = "paper", name = "Paper", file = "paper.toml" },
+  { id = "glass", name = "Glass", file = "glass.toml" },
+]
+settings = [
+  { id = "size", name = "Letter size", type = "choice", options = ["Normal", "Large"], default = "Normal" },
+]
