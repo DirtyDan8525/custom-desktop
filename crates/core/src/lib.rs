@@ -11,6 +11,7 @@ pub mod paths;
 pub mod private;
 pub mod progress;
 pub mod restart;
+pub mod screen;
 pub mod settings;
 pub mod start;
 pub mod supervise;

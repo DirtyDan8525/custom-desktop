@@ -1,291 +1,217 @@
-//! Drawing. Windows' own compositor does the glass, the rounding and the animations, so once
-//! something is on screen we use no processor time until it changes.
+//! The glass that the dock and the notch are made of: what is behind the window, blurred by
+//! Windows, with a thin layer of color on top.
 
-use std::collections::HashMap;
-use std::mem::ManuallyDrop;
-use windows_time::TimeSpan;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
 
-use cd_core::dock::{Item, Layout};
-use windows::Foundation::Size;
-use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
-use windows::System::DispatcherQueueController;
+use cd_core::settings::{GlassMode, Look};
+use cd_core::tint;
 use windows::UI::Color;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
-    CompositionDrawingSurface, CompositionGraphicsDevice, Compositor, ContainerVisual, SpriteVisual, Visual,
+    CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, SpriteVisual,
 };
-use windows::Win32::Foundation::{HMODULE, HWND, POINT};
-use windows::Win32::Graphics::Direct2D::Common::{
-    D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
-};
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-    D2D1CreateDevice, ID2D1DeviceContext,
-};
-use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
-};
+use windows::UI::ViewManagement::UISettings;
+use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::Win32::Graphics::Dxgi::IDXGIDevice;
-use windows::Win32::System::WinRT::Composition::{
-    ICompositionDrawingSurfaceInterop, ICompositorDesktopInterop, ICompositorInterop,
+use windows::Win32::System::Power::{
+    GetSystemPowerStatus, POWERBROADCAST_SETTING, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS,
 };
-use windows::Win32::System::WinRT::{
-    CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
-};
-use windows::core::{BOOL, Interface, Result, h};
-use windows_numerics::{Matrix3x2, Vector2, Vector3};
+use windows::Win32::System::SystemServices::GUID_POWER_SAVING_STATUS;
+use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
+use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_WINDOW_HANDLE;
+use windows::core::{BOOL, GUID, Interface, Result};
+use windows_numerics::{Vector2, Vector3};
 
-use crate::apps::{self, Picture};
+use crate::studio::{self, Studio, white};
 
-const HOVER: f32 = 1.14;
-const PRESSED: f32 = 0.92;
+/// Without blur, whatever is behind the glass is sharp, so the color has to cover more of it.
+const COVER_WITHOUT_BLUR: f32 = 0.35;
 
-fn white(alpha: u8) -> Color {
-    Color { A: alpha, R: 255, G: 255, B: 255 }
+/// Energy saver, which unlike battery saver also exists on desktop computers. Newer than our
+/// Windows library.
+const GUID_ENERGY_SAVER_STATUS: GUID = GUID::from_u128(0x550e8400_e29b_41d4_a716_446655440000);
+
+thread_local! {
+    static MODE: Cell<GlassMode> = const { Cell::new(GlassMode::Auto) };
+    static ENERGY_SAVER: Cell<bool> = const { Cell::new(false) };
+    /// Whether the glass is blurred right now.
+    static BLUR: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-fn graphics_device() -> Result<ID3D11Device> {
-    let create = |kind| {
-        let mut device = None;
-        unsafe {
-            D3D11CreateDevice(
-                None,
-                kind,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                None,
-            )?;
+/// Makes Windows tell the main window when saving energy starts and stops.
+pub fn watch(window: HWND) {
+    for setting in [GUID_POWER_SAVING_STATUS, GUID_ENERGY_SAVER_STATUS] {
+        let asked = unsafe {
+            RegisterPowerSettingNotification(HANDLE(window.0), &setting, DEVICE_NOTIFY_WINDOW_HANDLE)
+        };
+        if let Err(error) = asked {
+            log::warn!("energy saver changes may go unnoticed: {error}");
         }
-        device.ok_or_else(windows::core::Error::empty)
+    }
+}
+
+/// Call with what came with a power message.
+pub fn power_changed(setting: &POWERBROADCAST_SETTING) {
+    if setting.PowerSetting == GUID_ENERGY_SAVER_STATUS {
+        ENERGY_SAVER.set(setting.Data[0] != 0);
+    }
+}
+
+pub fn set_mode(mode: GlassMode) {
+    MODE.set(mode);
+}
+
+/// What decides whether Windows can blur.
+#[derive(Debug)]
+pub struct Conditions {
+    pub transparency: bool,
+    pub energy_saver: bool,
+    pub software: bool,
+}
+
+pub fn conditions(studio: &Studio) -> Conditions {
+    let transparency =
+        UISettings::new().and_then(|settings| settings.AdvancedEffectsEnabled()).unwrap_or(true);
+    let mut power = SYSTEM_POWER_STATUS::default();
+    let battery_saver = unsafe { GetSystemPowerStatus(&mut power) }.is_ok() && power.SystemStatusFlag == 1;
+    Conditions {
+        transparency,
+        energy_saver: battery_saver || ENERGY_SAVER.get(),
+        software: studio.adapter().1,
+    }
+}
+
+/// Decides again between blur and simple glass. Returns whether that changed. Windows does not
+/// fall back by itself: where it cannot blur, its brush comes out solid black.
+pub fn decide() -> bool {
+    let Some(studio) = studio::existing() else { return false };
+    let now = conditions(&studio);
+    let (blur, why) = match MODE.get() {
+        GlassMode::Blur => (true, "chosen in the settings"),
+        GlassMode::Simple => (false, "chosen in the settings"),
+        GlassMode::Auto if now.software => (false, "there is no real graphics card"),
+        GlassMode::Auto if !now.transparency => (false, "transparency effects are off"),
+        GlassMode::Auto if now.energy_saver => (false, "energy saver is on"),
+        GlassMode::Auto => (true, "nothing speaks against it"),
     };
-    create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))
+    let changed = BLUR.replace(Some(blur)) != Some(blur);
+    if changed {
+        log::info!("glass: {}, because: {why}", if blur { "blur" } else { "simple" });
+    }
+    changed
 }
 
 pub struct Glass {
-    icons: HashMap<(String, i32), CompositionDrawingSurface>,
-    hoverable: Vec<Visual>,
-    root: ContainerVisual,
-    device: CompositionGraphicsDevice,
-    graphics: ID3D11Device,
-    compositor: Compositor,
+    /// Goes on top of the glass and is cut off at its edges.
+    pub inside: ContainerVisual,
+    studio: Rc<Studio>,
+    body: ContainerVisual,
+    shape: CompositionRoundedRectangleGeometry,
+    backdrop: SpriteVisual,
+    tint: CompositionColorBrush,
     _target: DesktopWindowTarget,
-    _queue: Option<DispatcherQueueController>,
 }
 
 impl Glass {
-    pub fn new(window: HWND) -> Result<Self> {
-        unsafe {
-            // The compositor needs one of these per thread. It is already there on a rebuild.
-            let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
-                dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                threadType: DQTYPE_THREAD_CURRENT,
-                apartmentType: DQTAT_COM_NONE,
-            })
-            .ok();
-            let on: BOOL = true.into();
+    /// `hanging` glass is attached to the top edge: only its bottom corners are round, and it
+    /// stays in the middle of the window.
+    pub fn new(studio: Rc<Studio>, window: HWND, hanging: bool) -> Result<Self> {
+        let compositor = &studio.compositor;
+        let on: BOOL = true.into();
+        let target = unsafe {
             let _ = DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), 4);
-
-            let compositor = Compositor::new()?;
-            let target =
-                compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, true)?;
-            let root = compositor.CreateContainerVisual()?;
-            target.SetRoot(&root)?;
-
-            let graphics = graphics_device()?;
-            let drawing = D2D1CreateDevice(&graphics.cast::<IDXGIDevice>()?, None)?;
-            let device = compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&drawing)?;
-            Ok(Self {
-                icons: HashMap::new(),
-                hoverable: Vec::new(),
-                root,
-                device,
-                graphics,
-                compositor,
-                _target: target,
-                _queue: queue,
-            })
-        }
-    }
-
-    /// True after a graphics driver restart, when everything has to be made again.
-    pub fn lost(&self) -> bool {
-        unsafe { self.graphics.GetDeviceRemovedReason() }.is_err()
-    }
-
-    fn surface(&self, picture: &Picture) -> Result<CompositionDrawingSurface> {
-        let size = Size { Width: picture.width as f32, Height: picture.height as f32 };
-        let surface = self.device.CreateDrawingSurface(
-            size,
-            DirectXPixelFormat::B8G8R8A8UIntNormalized,
-            DirectXAlphaMode::Premultiplied,
-        )?;
-        let drawing: ICompositionDrawingSurfaceInterop = surface.cast()?;
-        unsafe {
-            let mut offset = POINT::default();
-            let context: ID2D1DeviceContext = drawing.BeginDraw(None, &mut offset)?;
-            let result: Result<()> = (|| {
-                context.SetTransform(&Matrix3x2::translation(offset.x as f32, offset.y as f32));
-                context.Clear(Some(&D2D1_COLOR_F::default()));
-                let bitmap = context.CreateBitmap(
-                    D2D_SIZE_U { width: picture.width, height: picture.height },
-                    Some(picture.pixels.as_ptr().cast()),
-                    picture.width * 4,
-                    &D2D1_BITMAP_PROPERTIES1 {
-                        pixelFormat: D2D1_PIXEL_FORMAT {
-                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                        },
-                        dpiX: 96.0,
-                        dpiY: 96.0,
-                        bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
-                        colorContext: ManuallyDrop::new(None),
-                    },
-                )?;
-                let whole = D2D_RECT_F {
-                    left: 0.0,
-                    top: 0.0,
-                    right: picture.width as f32,
-                    bottom: picture.height as f32,
-                };
-                context.DrawBitmap(
-                    &bitmap,
-                    Some(&whole),
-                    1.0,
-                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                    None,
-                    None,
-                );
-                Ok(())
-            })();
-            drawing.EndDraw()?;
-            result?;
-        }
-        Ok(surface)
-    }
-
-    /// A plain rounded box.
-    fn block(
-        &self,
-        x: f32,
-        y: f32,
-        width: f32,
-        height: f32,
-        radius: f32,
-        color: Color,
-    ) -> Result<SpriteVisual> {
-        let block = self.compositor.CreateSpriteVisual()?;
-        block.SetOffset(Vector3 { x, y, z: 0.0 })?;
-        block.SetSize(Vector2 { x: width, y: height })?;
-        block.SetBrush(&self.compositor.CreateColorBrushWithColor(color)?)?;
-        if radius > 0.0 {
-            self.round(&block.cast()?, width, height, radius)?;
-        }
-        Ok(block)
-    }
-
-    fn round(&self, visual: &Visual, width: f32, height: f32, radius: f32) -> Result<()> {
-        let shape = self.compositor.CreateRoundedRectangleGeometry()?;
-        shape.SetSize(Vector2 { x: width, y: height })?;
-        shape.SetCornerRadius(Vector2 { x: radius, y: radius })?;
-        visual.SetClip(&self.compositor.CreateGeometricClipWithGeometry(&shape)?)
-    }
-
-    pub fn draw(&mut self, items: &[Item], layout: &Layout, tint: Color) -> Result<()> {
-        let (width, height) = (layout.width() as f32, layout.height() as f32);
-        let wanted = |launch: &String, size: i32| {
-            size == layout.icon && items.iter().any(|item| &item.launch == launch)
+            compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, true)?
         };
-        self.icons.retain(|(launch, size), _| wanted(launch, *size));
-        for item in items {
-            let key = (item.launch.clone(), layout.icon);
-            if !self.icons.contains_key(&key)
-                && let Some(picture) = apps::icon(&item.launch, layout.icon)
-            {
-                let surface = self.surface(&picture)?;
-                self.icons.insert(key, surface);
-            }
+        let whole = Vector2 { x: 1.0, y: 1.0 };
+        let root = compositor.CreateContainerVisual()?;
+        root.SetRelativeSizeAdjustment(whole)?;
+        target.SetRoot(&root)?;
+
+        let body = compositor.CreateContainerVisual()?;
+        if hanging {
+            body.SetAnchorPoint(Vector2 { x: 0.5, y: 0.0 })?;
+            body.SetRelativeOffsetAdjustment(Vector3 { x: 0.5, y: 0.0, z: 0.0 })?;
         }
+        let shape = compositor.CreateRoundedRectangleGeometry()?;
+        body.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
+        root.Children()?.InsertAtTop(&body)?;
 
-        let children = self.root.Children()?;
-        children.RemoveAll()?;
-        self.hoverable.clear();
-        self.root.SetSize(Vector2 { x: width, y: height })?;
-        self.round(&self.root.cast()?, width, height, layout.radius as f32)?;
+        let backdrop = compositor.CreateSpriteVisual()?;
+        backdrop.SetRelativeSizeAdjustment(whole)?;
+        let tint = compositor.CreateColorBrush()?;
+        let color = compositor.CreateSpriteVisual()?;
+        color.SetRelativeSizeAdjustment(whole)?;
+        color.SetBrush(&tint)?;
+        let inside = compositor.CreateContainerVisual()?;
+        inside.SetRelativeSizeAdjustment(whole)?;
+        let layers = body.Children()?;
+        layers.InsertAtTop(&backdrop)?;
+        layers.InsertAtTop(&color)?;
+        layers.InsertAtTop(&inside)?;
 
-        let backdrop = self.compositor.CreateSpriteVisual()?;
-        backdrop.SetSize(Vector2 { x: width, y: height })?;
-        backdrop.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
-        children.InsertAtTop(&backdrop)?;
-        children.InsertAtTop(&self.block(0.0, 0.0, width, height, 0.0, tint)?)?;
-        children.InsertAtTop(&self.block(0.0, 0.0, width, 1.0, 0.0, white(46))?)?;
-
-        let (cell, icon, edge) = (layout.cell as f32, layout.icon as f32, layout.edge as f32);
-        if let Some(x) = layout.divider_x() {
-            let tall = icon * 0.8;
-            children.InsertAtTop(&self.block(
-                x as f32,
-                (height - tall) / 2.0,
-                1.0,
-                tall,
-                0.0,
-                white(60),
-            )?)?;
-        }
-        for (index, item) in items.iter().enumerate() {
-            let left = layout.cell_left(index) as f32;
-            if item.active {
-                let round = (layout.radius as f32 - edge).max(4.0);
-                children.InsertAtTop(&self.block(left, edge, cell, cell, round, white(34))?)?;
-            }
-            let picture = self.compositor.CreateSpriteVisual()?;
-            let inset = (cell - icon) / 2.0;
-            picture.SetOffset(Vector3 { x: left + inset, y: edge + inset, z: 0.0 })?;
-            picture.SetSize(Vector2 { x: icon, y: icon })?;
-            picture.SetCenterPoint(Vector3 { x: icon / 2.0, y: icon / 2.0, z: 0.0 })?;
-            match self.icons.get(&(item.launch.clone(), layout.icon)) {
-                Some(surface) => {
-                    picture.SetBrush(&self.compositor.CreateSurfaceBrushWithSurface(surface)?)?;
-                }
-                None => {
-                    picture.SetBrush(&self.compositor.CreateColorBrushWithColor(white(70))?)?;
-                    self.round(&picture.cast()?, icon, icon, icon / 4.0)?;
-                }
-            }
-            children.InsertAtTop(&picture)?;
-            self.hoverable.push(picture.cast()?);
-
-            if !item.windows.is_empty() {
-                let dot = (icon / 9.0).round().max(3.0);
-                let wide = if item.active { dot * 3.5 } else { dot };
-                let x = left + (cell - wide) / 2.0;
-                let y = height - edge / 2.0 - dot / 2.0 - 1.0;
-                let color = white(if item.active { 235 } else { 150 });
-                children.InsertAtTop(&self.block(x, y, wide, dot, dot / 2.0, color)?)?;
-            }
-        }
-        Ok(())
+        decide();
+        Ok(Self { inside, body, shape, backdrop, tint, _target: target, studio })
     }
 
-    fn scale(&self, index: usize, to: f32) -> Result<()> {
-        let Some(icon) = self.hoverable.get(index) else { return Ok(()) };
-        let animation = self.compositor.CreateVector3KeyFrameAnimation()?;
-        animation.InsertKeyFrame(1.0, Vector3 { x: to, y: to, z: 1.0 })?;
-        animation.SetDuration(TimeSpan { duration: 120 * 10_000 })?;
-        icon.StartAnimation(h!("Scale"), &animation)
+    /// `darker` adds some black, from 0 to 1, for small text that must stay readable.
+    pub fn color(&self, look: &Look, color: tint::Color, darker: f32) -> Result<()> {
+        let blur = BLUR.get() == Some(true);
+        if blur {
+            self.backdrop.SetBrush(&self.studio.compositor.CreateHostBackdropBrush()?)?;
+        } else {
+            self.backdrop.SetBrush(None)?;
+        }
+        let cover = |alpha: f32, more: f32| alpha + (1.0 - alpha) * more;
+        let own = f32::from(tint::alpha(look.glass_strength)) / 255.0;
+        let own = if blur { own } else { cover(own, COVER_WITHOUT_BLUR) };
+        // Clear glass was asked for on purpose, so then there is less black as well.
+        let all = cover(own, darker * (look.glass_strength as f32 / 45.0).min(1.0));
+        let part = |value: u8| (f32::from(value) * own / all.max(0.001)).round() as u8;
+        self.tint.SetColor(Color {
+            A: (all * 255.0).round() as u8,
+            R: part(color.r),
+            G: part(color.g),
+            B: part(color.b),
+        })
     }
 
-    pub fn hover(&self, index: usize, on: bool) {
-        let _ = self.scale(index, if on { HOVER } else { 1.0 });
+    /// Cuts the glass to size right away.
+    pub fn resize(&self, width: f32, height: f32, radius: f32) -> Result<()> {
+        self.body.SetSize(Vector2 { x: width, y: height })?;
+        self.shape.SetSize(Vector2 { x: width, y: height })?;
+        self.shape.SetCornerRadius(Vector2 { x: radius, y: radius })
     }
 
-    pub fn press(&self, index: usize) {
-        let _ = self.scale(index, PRESSED);
+    /// The same for hanging glass, but flowing into the new shape.
+    pub fn flow(&self, width: f32, height: f32, radius: f32, time: Duration) -> Result<()> {
+        let studio = &self.studio;
+        studio.glide(&self.body.cast()?, "Size", Vector2 { x: width, y: height }, time)?;
+        // The round top corners are above the screen edge.
+        let (shape, tall) = (self.shape.cast()?, height + radius);
+        studio.glide(&shape, "Offset", Vector2 { x: 0.0, y: -radius }, time)?;
+        studio.glide(&shape, "Size", Vector2 { x: width, y: tall }, time)?;
+        studio.glide(&shape, "CornerRadius", Vector2 { x: radius, y: radius }, time)
+    }
+
+    /// Light caught by the edge, strongest at the bottom. Follows the shape by itself.
+    pub fn rim(&self) -> Result<()> {
+        let compositor = &self.studio.compositor;
+        let light = compositor.CreateLinearGradientBrush()?;
+        light.SetStartPoint(Vector2 { x: 0.5, y: 0.0 })?;
+        light.SetEndPoint(Vector2 { x: 0.5, y: 1.0 })?;
+        for (place, strength) in [(0.0, 14), (0.55, 26), (1.0, 84)] {
+            let stop = compositor.CreateColorGradientStopWithOffsetAndColor(place, white(strength))?;
+            light.ColorStops()?.Append(&stop)?;
+        }
+        let line = compositor.CreateSpriteShapeWithGeometry(&self.shape)?;
+        line.SetStrokeBrush(&light)?;
+        // The outer half is cut off.
+        line.SetStrokeThickness(2.0)?;
+        let drawing = compositor.CreateShapeVisual()?;
+        drawing.SetRelativeSizeAdjustment(Vector2 { x: 1.0, y: 1.0 })?;
+        drawing.Shapes()?.Append(&line)?;
+        self.body.Children()?.InsertAtTop(&drawing)
     }
 }
