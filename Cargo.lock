@@ -28,6 +28,8 @@ dependencies = [
  "cd-win",
  "log",
  "windows",
+ "windows-numerics",
+ "windows-time",
 ]
 
 [[package]]
