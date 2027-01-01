@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Start when you sign in to Windows.
@@ -22,12 +22,6 @@ pub struct Dock {
     pub icon_size: u32,
     /// How round the corners are, in pixels at 100% scale.
     pub corner_radius: u32,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self { start_with_windows: false, dock: Dock::default() }
-    }
 }
 
 impl Default for Dock {

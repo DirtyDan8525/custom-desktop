@@ -6,7 +6,6 @@ members = ["crates/core", "crates/win", "crates/desktop", "crates/guard"]
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/DirtyDan8525/custom-desktop"
 
 [workspace.dependencies]
 cd-core = { path = "crates/core" }

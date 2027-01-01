@@ -4,12 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 cd-core.workspace = true
 cd-win.workspace = true
 log.workspace = true
-
-[target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
