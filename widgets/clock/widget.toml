@@ -1,0 +1,15 @@
+format = 1
+id = "clock"
+name = "Clock"
+needs = ["time"]
+size = { minimum = [64, 40], default = [320, 170], maximum = [1600, 900] }
+
+looks = [
+  { id = "large", name = "Large", file = "large.toml" },
+  { id = "dial", name = "Dial", file = "dial.toml", size = [220, 220] },
+]
+
+settings = [
+  { id = "show_date", name = "Show the date", type = "toggle", default = true },
+  { id = "color", name = "Colour", type = "color", default = "text" },
+]

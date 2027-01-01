@@ -1,0 +1,21 @@
+# The cover on the left, the song next to it.
+type = "row"
+padding = "9%"
+gap = "9%"
+fill = "glass"
+radius = "theme"
+children = [
+  { type = "stack", aspect = 1, fill = "panel", radius = "12%", children = [
+    { type = "icon", icon = "music", size = "40%", color = "faint", when = { not = "{media.cover}" } },
+    { type = "image", image = "{media.cover}", radius = "12%" },
+  ] },
+  { type = "column", grow = 1, justify = "center", gap = "3%", when = { wider_than = 130 }, children = [
+    { type = "text", text = "{media.title|Nothing playing}", size = "18%", min_size = "16%", weight = 600 },
+    { type = "text", text = "{media.artist}", size = "14%", min_size = "13%", color = "soft" },
+    { type = "shape", shape = "bar", to = "{media.progress}", fill = "panel", radius = "50%", height = "4%", when = { value = "{media.title}", taller_than = 90 } },
+  ] },
+  { type = "stack", width = "12%", justify = "center", align = "center", when = { value = "{settings.buttons}", wider_than = 260 }, children = [
+    { type = "icon", icon = "pause", size = "26%", action = "play_pause", when = { value = "{media.playing}" } },
+    { type = "icon", icon = "play", size = "26%", action = "play_pause", when = { not = "{media.playing}" } },
+  ] },
+]

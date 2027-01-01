@@ -1,0 +1,11 @@
+# Printed photos, dropped on top of each other. The first picture is on top.
+type = "stack"
+padding = "3%"
+children = [
+  { type = "icon", icon = "picture", size = "40%", color = "faint", when = { not = "{pictures.items}" } },
+  { type = "repeat", each = "{pictures.items}", layout = "stack", most = 5, item = { type = "column", aspect = 0.86, vary_tilt = 13, vary_offset = "6%", padding = ["4%", "4%", "4%", "2%"], gap = "1%", fill = "paper", radius = 3, shadow = true, children = [
+    { type = "image", image = "{item.image}", radius = 2, grow = 1 },
+    # The white strip below the photo, with the caption if there is one.
+    { type = "stack", height = "15%", children = [{ type = "text", text = "{item.caption}", size = "6%", min_size = 7, color = "ink", align = "center" }] },
+  ] } },
+]
