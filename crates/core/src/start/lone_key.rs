@@ -7,13 +7,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
     /// `others` is whether Ctrl, Shift or Alt was held already.
-    Down {
-        right: bool,
-        others: bool,
-    },
-    Up {
-        right: bool,
-    },
+    Down { right: bool, others: bool },
+    /// `others` is whether any other key is down.
+    Up { right: bool, others: bool },
     /// The press we made ourselves.
     Ours,
     /// Any other key going down or up. Windows keeps the first to itself when the key belongs to a
