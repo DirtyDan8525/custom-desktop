@@ -22,7 +22,9 @@ use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TY
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11Device4,
 };
-use windows::Win32::Graphics::Dxgi::{DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ADAPTER_DESC1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIDevice,
+};
 use windows::Win32::System::Threading::{
     CreateEventW, INFINITE, RegisterWaitForSingleObject, UnregisterWaitEx, WT_EXECUTEONLYONCE,
 };
@@ -50,6 +52,12 @@ thread_local! {
 
 pub fn white(alpha: u8) -> Color {
     Color { A: alpha, R: 255, G: 255, B: 255 }
+}
+
+/// Windows lists its own stand-in for a graphics card twice, and only one of them admits it. The
+/// maker of both is Microsoft.
+pub fn is_software(card: &DXGI_ADAPTER_DESC1) -> bool {
+    card.VendorId == 0x1414 || card.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0
 }
 
 /// A drawing device that tells us when the driver takes it away, so nobody has to keep asking.
@@ -93,7 +101,7 @@ impl Graphics {
         let mut graphics = Self {
             device,
             adapter: name.trim_end_matches('\0').to_owned(),
-            software: about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0,
+            software: is_software(&about),
             event: HANDLE::default(),
             wait: HANDLE::default(),
             cookie: None,

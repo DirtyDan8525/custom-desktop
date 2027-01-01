@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME};
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
@@ -52,7 +52,7 @@ fn graphics_cards() -> windows::core::Result<Vec<String>> {
         .filter_map(|card| unsafe { card.GetDesc1() }.ok())
         .map(|about| {
             let name = String::from_utf16_lossy(&about.Description);
-            let software = about.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
+            let software = studio::is_software(&about);
             format!("{}{}", name.trim_end_matches('\0'), if software { " (software)" } else { "" })
         })
         .collect())

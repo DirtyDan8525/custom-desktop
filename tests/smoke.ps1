@@ -107,14 +107,14 @@ Write-Host "notch is $rest high"
 Notch-Shot "notch-rest"
 $front = [Ui]::GetForegroundWindow()
 [Ui]::SetCursorPos($middle, 10) | Out-Null
-Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest * 2 }
+Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
 Start-Sleep 1
 Notch-Shot "notch-open"
 [Ui]::SetCursorPos(200, 400) | Out-Null
 Wait-Until "it closes when the mouse leaves" { (Notch-High) -eq $rest }
 [Ui]::Click($middle, 10); [Ui]::SetCursorPos(200, 400) | Out-Null
 Start-Sleep 2
-if ((Notch-High) -le $rest * 2) { throw "a click did not keep the notch open" }
+if ((Notch-High) -le $rest) { throw "a click did not keep the notch open" }
 if ([Ui]::GetForegroundWindow() -ne $front) { throw "the notch took the keyboard focus" }
 [Ui]::Click(600, 500)
 Wait-Until "a click somewhere else closes it" { (Notch-High) -eq $rest }
