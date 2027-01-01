@@ -8,3 +8,4 @@ pub mod paths;
 pub mod restart;
 pub mod settings;
 pub mod supervise;
+pub mod tint;

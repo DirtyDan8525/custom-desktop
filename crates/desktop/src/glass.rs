@@ -197,7 +197,7 @@ impl Glass {
         visual.SetClip(&self.compositor.CreateGeometricClipWithGeometry(&shape)?)
     }
 
-    pub fn draw(&mut self, items: &[Item], layout: &Layout) -> Result<()> {
+    pub fn draw(&mut self, items: &[Item], layout: &Layout, tint: Color) -> Result<()> {
         let (width, height) = (layout.width() as f32, layout.height() as f32);
         let wanted = |launch: &String, size: i32| {
             size == layout.icon && items.iter().any(|item| &item.launch == launch)
@@ -223,7 +223,6 @@ impl Glass {
         backdrop.SetSize(Vector2 { x: width, y: height })?;
         backdrop.SetBrush(&self.compositor.CreateHostBackdropBrush()?)?;
         children.InsertAtTop(&backdrop)?;
-        let tint = Color { A: 110, R: 22, G: 22, B: 28 };
         children.InsertAtTop(&self.block(0.0, 0.0, width, height, 0.0, tint)?)?;
         children.InsertAtTop(&self.block(0.0, 0.0, width, 1.0, 0.0, white(46))?)?;
 
