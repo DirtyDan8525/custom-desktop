@@ -230,6 +230,8 @@ fn read(input: HRAWINPUT) -> Option<Press> {
         return None;
     }
     let key = unsafe { raw.data.keyboard };
+    #[cfg(test)]
+    eprintln_raw(&key);
     let up = u32::from(key.Flags) & RI_KEY_BREAK != 0;
     let right = key.VKey == VK_RWIN.0;
     match VIRTUAL_KEY(key.VKey) {
@@ -321,6 +323,12 @@ fn fills(window: &RECT, monitor: &RECT) -> bool {
         && window.top <= monitor.top
         && window.right >= monitor.right
         && window.bottom >= monitor.bottom
+}
+
+#[cfg(test)]
+fn eprintln_raw(key: &windows::Win32::UI::Input::RAWKEYBOARD) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "start key: raw {key:?}");
 }
 
 #[cfg(test)]
