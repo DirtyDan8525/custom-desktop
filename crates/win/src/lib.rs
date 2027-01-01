@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 pub mod autostart;
+pub mod installed;
 pub mod instance;
 pub mod taskbar;
 pub mod watch;

@@ -33,6 +33,11 @@ impl Paths {
         self.root.join("settings.toml")
     }
 
+    /// What was opened from the Start menu and how often. Never leaves this PC.
+    pub fn opened(&self) -> PathBuf {
+        self.root.join("opened.txt")
+    }
+
     pub fn log(&self, name: &str) -> PathBuf {
         self.root.join(format!("{name}.log"))
     }
