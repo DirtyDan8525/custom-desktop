@@ -354,6 +354,7 @@ impl Window {
     }
 
     fn woke_up(&mut self) {
+        self.read_news();
         let now = Instant::now();
         if self.settle_at.is_some_and(|at| at <= now) {
             self.settle_at = None;
@@ -404,6 +405,7 @@ impl Window {
             self.data.volumes = volumes;
         }
         if let Some(quiet) = news.quiet {
+            log::info!("do not disturb is {}", if quiet { "on, so nothing pops up" } else { "off" });
             self.notch.set_do_not_disturb(now, quiet);
         }
         self.update();
@@ -611,7 +613,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             with(Window::woke_up);
         }
         HAS_NEWS => {
-            with(Window::read_news);
+            // In the middle of something else, so look again in a moment.
+            if with(Window::read_news).is_none() {
+                unsafe { SetTimer(Some(window), TIMER, 50, None) };
+            }
         }
         // Also when the time format was changed.
         WM_TIMECHANGE | WM_SETTINGCHANGE => {

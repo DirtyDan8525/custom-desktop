@@ -136,10 +136,12 @@ Set-Content "$data/settings.toml" ""
 Wait-Until "the notch rests again" { (Notch-High) -eq $rest }
 cargo build -q --release --locked -p cd-win --example player
 $player = Start-Process "$Bin/examples/player.exe" -PassThru -NoNewWindow
-Wait-Until "a new song pops up" { (Notch-High) -gt $rest }
-Start-Sleep -Milliseconds 700
-Notch-Shot "notch-song"
-Wait-Until "and fades back" { (Notch-High) -eq $rest }
+if (Log-Has desktop "do not disturb is on") { Write-Host "do not disturb is on, so no song pops up"; Start-Sleep 3 } else {
+    Wait-Until "a new song pops up" { (Notch-High) -gt $rest }
+    Start-Sleep -Milliseconds 700
+    Notch-Shot "notch-song"
+    Wait-Until "and fades back" { (Notch-High) -eq $rest }
+}
 [Ui]::SetCursorPos($middle, 10) | Out-Null
 Wait-Until "resting on it opens the small player" { (Notch-High) -gt $rest * 2 }
 Start-Sleep 1
