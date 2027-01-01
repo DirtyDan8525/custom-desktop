@@ -1,0 +1,9 @@
+type = "meter"
+levels = "{sound.levels}"
+color = "{settings.color}"
+bar = 4
+gap = 4
+middle = true
+padding = "6%"
+fill = "glass"
+radius = "theme"

@@ -1,0 +1,14 @@
+format = 1
+id = "visualizer"
+name = "Music visualizer"
+needs = ["sound"]
+size = { minimum = [64, 32], default = [420, 120], maximum = [2400, 800] }
+
+looks = [
+  { id = "bars", name = "Bars", file = "bars.toml" },
+  { id = "wave", name = "From the middle", file = "wave.toml" },
+]
+
+settings = [
+  { id = "color", name = "Colour", type = "color", default = "accent" },
+]

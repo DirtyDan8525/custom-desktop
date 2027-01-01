@@ -1,0 +1,14 @@
+format = 1
+id = "now-playing"
+name = "Now playing"
+needs = ["media"]
+size = { minimum = [56, 48], default = [340, 120], maximum = [1000, 800] }
+
+looks = [
+  { id = "bar", name = "Bar", file = "bar.toml" },
+  { id = "cover", name = "Cover", file = "cover.toml", size = [240, 300] },
+]
+
+settings = [
+  { id = "buttons", name = "Show buttons", type = "toggle", default = true },
+]

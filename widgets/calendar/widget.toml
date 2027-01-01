@@ -1,0 +1,10 @@
+format = 1
+id = "calendar"
+name = "Calendar"
+needs = ["calendar", "time"]
+size = { minimum = [56, 56], default = [280, 280], maximum = [1000, 1000] }
+
+looks = [
+  { id = "month", name = "Month", file = "month.toml" },
+  { id = "upcoming", name = "Coming up", file = "upcoming.toml", size = [300, 240] },
+]

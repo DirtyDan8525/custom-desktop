@@ -3,7 +3,8 @@
 use std::cell::{Cell, RefCell};
 
 use cd_core::dock::{Click, Item, Layout, Model, Pin, Window};
-use cd_core::settings;
+use cd_core::{settings, tint};
+use windows::UI::Color;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint,
@@ -19,13 +20,14 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DeregisterShellHookWindow, DestroyMenu,
     DestroyWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, GetCursorPos, GetForegroundWindow,
-    HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_SEPARATOR, MF_STRING,
+    GetWindowRect, HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, MF_SEPARATOR, MF_STRING,
     PBT_APMRESUMEAUTOMATIC, PostMessageW, RegisterClassW, RegisterShellHookWindow, RegisterWindowMessageW,
-    SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_RBUTTONUP, WM_TIMER, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SPI_SETDESKWALLPAPER, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, TPM_BOTTOMALIGN, TPM_CENTERALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
+    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -42,6 +44,9 @@ const REFRESH_DELAY: u32 = 30;
 struct Dock {
     window: HWND,
     settings: settings::Dock,
+    look: settings::Look,
+    /// Worked out from the wallpaper, so it is only done again when that changes.
+    color: tint::Color,
     glass: Glass,
     model: Model,
     pins: Vec<Pin>,
@@ -73,7 +78,12 @@ fn post(window: HWND, message: u32) {
     let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
 }
 
-pub fn open(module: HINSTANCE, settings: &settings::Dock, save: SavePins) -> Result<()> {
+pub fn open(
+    module: HINSTANCE,
+    settings: &settings::Dock,
+    look: &settings::Look,
+    save: SavePins,
+) -> Result<()> {
     SAVE.set(Some(save));
     unsafe {
         let class = WNDCLASSW {
@@ -105,6 +115,8 @@ pub fn open(module: HINSTANCE, settings: &settings::Dock, save: SavePins) -> Res
         let mut dock = Dock {
             window,
             settings: settings.clone(),
+            look: look.clone(),
+            color: apps::glass_color(&look.glass_color),
             glass,
             model: Model::default(),
             pins: settings.pinned.iter().map(|pin| apps::read_pin(pin)).collect(),
@@ -149,8 +161,12 @@ pub fn is_open() -> bool {
     DOCK.with(|dock| dock.try_borrow().is_ok_and(|dock| dock.is_some()))
 }
 
-pub fn apply(settings: &settings::Dock) {
+pub fn apply(settings: &settings::Dock, look: &settings::Look) {
     with(|dock| {
+        if look.glass_color != dock.look.glass_color {
+            dock.color = apps::glass_color(&look.glass_color);
+        }
+        dock.look = look.clone();
         if settings.pinned != dock.settings.pinned {
             dock.pins = settings.pinned.iter().map(|pin| apps::read_pin(pin)).collect();
         }
@@ -218,11 +234,15 @@ impl Dock {
                 Err(error) => log::error!("could not start drawing again: {error}"),
             }
         }
-        if let Err(error) = self.glass.draw(self.model.items(), &self.layout) {
+        let tint::Color { r, g, b } = self.color;
+        let tint = Color { A: tint::alpha(self.look.glass_strength), R: r, G: g, B: b };
+        if let Err(error) = self.glass.draw(self.model.items(), &self.layout, tint) {
             log::error!("could not draw the dock: {error}");
         }
+        // The icons were made again, so grow the one that is still under the mouse.
         self.hovered = None;
         self.pressed = None;
+        self.hover(self.under_mouse());
         let show = !empty && !self.fullscreen;
         let _ = unsafe { ShowWindow(self.window, if show { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
     }
@@ -271,6 +291,23 @@ impl Dock {
             self.glass.hover(new, true);
         }
         self.hovered = index;
+    }
+
+    fn under_mouse(&self) -> Option<usize> {
+        let (mut mouse, mut place) = (POINT::default(), RECT::default());
+        unsafe {
+            GetCursorPos(&mut mouse).ok()?;
+            GetWindowRect(self.window, &mut place).ok()?;
+        }
+        self.layout.hit(mouse.x - place.left, mouse.y - place.top)
+    }
+
+    fn wallpaper_changed(&mut self) {
+        let color = apps::glass_color(&self.look.glass_color);
+        if color != self.color {
+            self.color = color;
+            self.place();
+        }
     }
 
     fn mouse_moved(&mut self, x: i32, y: i32) {
@@ -440,6 +477,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         },
         PLACE | WM_DISPLAYCHANGE | WM_DPICHANGED => {
             with(|dock| dock.refresh(true));
+        }
+        WM_SETTINGCHANGE if wparam.0 as u32 == SPI_SETDESKWALLPAPER.0 => {
+            with(Dock::wallpaper_changed);
         }
         WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC => post(window, PLACE),
         _ if with(|dock| dock.shell_message) == Some(message) => {

@@ -1,0 +1,10 @@
+format = 1
+id = "pc-stats"
+name = "PC stats"
+needs = ["system"]
+size = { minimum = [72, 48], default = [280, 170], maximum = [900, 700] }
+
+looks = [
+  { id = "bars", name = "Bars", file = "bars.toml" },
+  { id = "numbers", name = "Numbers", file = "numbers.toml", size = [320, 90] },
+]

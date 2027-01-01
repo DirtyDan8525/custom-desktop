@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use cd_core::dock::{AppId, Pin, Window};
+use cd_core::tint;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
@@ -10,14 +11,15 @@ use windows::Win32::Graphics::Gdi::{
     HBITMAP, ReleaseDC,
 };
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY, ShellExecuteW,
+    DesktopWallpaper, IDesktopWallpaper, IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName,
+    SIIGBF, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
@@ -193,9 +195,32 @@ pub struct Picture {
 }
 
 pub fn icon(target: &str, size: i32) -> Option<Picture> {
+    picture(target, size, SIIGBF_ICONONLY)
+}
+
+/// A small copy of the wallpaper, or `None` if the background is a plain color.
+fn wallpaper() -> Option<Picture> {
+    let path = unsafe {
+        let desktop: IDesktopWallpaper = CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL).ok()?;
+        // No monitor means "the one picture on all of them", so fall back to the first monitor's.
+        desktop.GetWallpaper(PCWSTR::null()).ok().and_then(take).or_else(|| {
+            let monitor = desktop.GetMonitorDevicePathAt(0).ok().and_then(take)?;
+            desktop.GetWallpaper(&HSTRING::from(monitor)).ok().and_then(take)
+        })?
+    };
+    picture(&path, 48, SIIGBF_THUMBNAILONLY)
+}
+
+pub fn glass_color(setting: &str) -> tint::Color {
+    tint::parse(setting)
+        .or_else(|| wallpaper().map(|picture| tint::from_picture(&picture.pixels)))
+        .unwrap_or(tint::NEUTRAL)
+}
+
+fn picture(target: &str, size: i32, kind: SIIGBF) -> Option<Picture> {
     unsafe {
         let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(target), None).ok()?;
-        let bitmap = item.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY).ok()?;
+        let bitmap = item.GetImage(SIZE { cx: size, cy: size }, kind).ok()?;
         let picture = read_bitmap(bitmap);
         let _ = DeleteObject(bitmap.into());
         picture
