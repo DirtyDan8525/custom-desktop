@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/win", "crates/desktop", "crates/guard"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/DirtyDan8525/custom-desktop"
+
+[workspace.dependencies]
+cd-core = { path = "crates/core" }
+cd-win = { path = "crates/win" }
+log = { version = "0.4", features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

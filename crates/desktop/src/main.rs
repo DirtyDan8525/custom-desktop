@@ -1,0 +1,24 @@
+//! The desktop app.
+//!
+//! `custom-desktop.exe`         starts the guard, which starts the app
+//! `custom-desktop.exe --run`   the app itself, started by the guard
+//! `custom-desktop.exe --quit`  asks the running app to close
+#![windows_subsystem = "windows"]
+
+#[cfg(windows)]
+mod app;
+#[cfg(windows)]
+mod tray;
+
+#[cfg(windows)]
+fn main() {
+    let code = match std::env::args().nth(1).as_deref() {
+        Some("--run") => app::run(),
+        Some("--quit") => app::quit_running(),
+        _ => app::start_guard(),
+    };
+    std::process::exit(code);
+}
+
+#[cfg(not(windows))]
+fn main() {}
