@@ -27,6 +27,8 @@ pub struct Rules {
     pub stale_after: Duration,
     /// More waiting chats than this and the oldest is dropped.
     pub most_waiting: usize,
+    /// Hovering while music plays shows the small player instead of the quick settings.
+    pub player_on_hover: bool,
 }
 
 impl Default for Rules {
@@ -41,6 +43,7 @@ impl Default for Rules {
             leave_popup: Duration::from_secs(1),
             stale_after: Duration::from_secs(20),
             most_waiting: 3,
+            player_on_hover: true,
         }
     }
 }
@@ -75,6 +78,8 @@ pub enum View<'a> {
     /// Resting. Only the clock.
     Clock,
     Popup(&'a Popup),
+    /// The small music player.
+    Player,
     /// The quick settings are open.
     Expanded,
     /// Nothing at all, because something is fullscreen.
@@ -90,6 +95,7 @@ enum Now {
     },
     /// Pinned means it was clicked, so it stays open when the cursor leaves.
     Expanded {
+        player: bool,
         pinned: bool,
         close_at: Option<Instant>,
     },
@@ -107,6 +113,8 @@ pub struct Notch {
     waiting: VecDeque<Waiting>,
     /// The song he already knows about. `None` until the first report after starting.
     known: Option<Option<Song>>,
+    /// Whether music plays right now, whatever song it is.
+    playing: bool,
     settling: Option<(Song, Instant)>,
     hovered: bool,
     open_at: Option<Instant>,
@@ -123,6 +131,7 @@ impl Notch {
             now: Now::Clock,
             waiting: VecDeque::new(),
             known: None,
+            playing: false,
             settling: None,
             hovered: false,
             open_at: None,
@@ -132,11 +141,17 @@ impl Notch {
         }
     }
 
+    /// After the user changed the settings. Anything already on screen keeps its old timing.
+    pub fn set_rules(&mut self, rules: Rules) {
+        self.rules = rules;
+    }
+
     pub fn view(&self) -> View<'_> {
         match &self.now {
             _ if self.fullscreen => View::Hidden,
             Now::Clock => View::Clock,
             Now::Popup { popup, .. } => View::Popup(popup),
+            Now::Expanded { player: true, .. } => View::Player,
             Now::Expanded { .. } => View::Expanded,
         }
     }
@@ -175,6 +190,10 @@ impl Notch {
             notch.hovered = true;
             match &mut notch.now {
                 Now::Clock => notch.open_at = Some(now + notch.rules.hover_open),
+                // Resting on a song opens the player. A message stays readable instead.
+                Now::Popup { popup: Popup::Song(_), .. } => {
+                    notch.open_at = Some(now + notch.rules.hover_open)
+                }
                 Now::Popup { .. } => {}
                 Now::Expanded { close_at, .. } => *close_at = None,
             }
@@ -191,14 +210,16 @@ impl Notch {
             match &mut notch.now {
                 Now::Clock => {}
                 Now::Popup { until, .. } => *until = (*until).max(now + notch.rules.leave_popup),
-                Now::Expanded { pinned: false, close_at } => *close_at = Some(now + notch.rules.leave_close),
+                Now::Expanded { pinned: false, close_at, .. } => {
+                    *close_at = Some(now + notch.rules.leave_close)
+                }
                 Now::Expanded { .. } => {}
             }
         })
     }
 
-    /// A click on the notch itself, not on a button in the quick settings. Opens it, keeps it open
-    /// if hovering opened it, and closes it if a click opened it.
+    /// A click on the notch itself, not on a button in it. Opens the quick settings, also from the
+    /// player. Keeps them open if hovering opened them, and closes them if a click opened them.
     pub fn clicked(&mut self, now: Instant) -> bool {
         self.change(now, |notch| {
             if notch.fullscreen {
@@ -207,8 +228,8 @@ impl Notch {
             notch.open_at = None;
             match &mut notch.now {
                 Now::Expanded { pinned: true, .. } => notch.show(Now::Clock),
-                Now::Expanded { pinned, close_at } => (*pinned, *close_at) = (true, None),
-                _ => notch.show(Now::Expanded { pinned: true, close_at: None }),
+                Now::Expanded { player: false, pinned, close_at } => (*pinned, *close_at) = (true, None),
+                _ => notch.show(Now::Expanded { player: false, pinned: true, close_at: None }),
             }
         })
     }
@@ -264,7 +285,8 @@ impl Notch {
     fn advance(&mut self, now: Instant) {
         if self.open_at.is_some_and(|at| at <= now) {
             self.open_at = None;
-            self.show(Now::Expanded { pinned: false, close_at: None });
+            let player = self.playing && self.rules.player_on_hover;
+            self.show(Now::Expanded { player, pinned: false, close_at: None });
         }
         let over = match &self.now {
             Now::Popup { until, .. } => !self.hovered && *until <= now,
@@ -317,6 +339,11 @@ impl Notch {
     }
 
     fn add_song(&mut self, now: Instant, song: Option<Song>, playing: bool) {
+        self.playing = playing && song.is_some();
+        // Pausing leaves the player open, so he can press play again. Closing the app does not.
+        if song.is_none() && matches!(self.now, Now::Expanded { player: true, .. }) {
+            self.show(Now::Clock);
+        }
         let Some(known) = &self.known else {
             self.known = Some(song);
             return;
@@ -337,9 +364,9 @@ impl Notch {
     fn show_song(&mut self, now: Instant, song: Song) {
         self.known = Some(Some(song.clone()));
         match self.now {
-            // A message matters more, and the quick settings already show the song.
+            // A message matters more, and an open notch already shows the song.
             Now::Popup { popup: Popup::Message { .. }, .. } | Now::Expanded { .. } => {}
-            _ if self.open_at.is_some() => {}
+            Now::Clock if self.open_at.is_some() => {}
             _ => self.pop_up(now, Popup::Song(song), self.rules.song_for),
         }
     }
@@ -383,7 +410,7 @@ mod tests {
     impl Desk {
         fn new() -> Self {
             let mut desk = Self { notch: Notch::new(Rules::default()), now: Instant::now() };
-            desk.plays("first");
+            desk.pauses("first");
             desk
         }
 
@@ -410,6 +437,7 @@ mod tests {
             match self.notch.view() {
                 View::Clock => "clock".into(),
                 View::Expanded => "expanded".into(),
+                View::Player => "player".into(),
                 View::Hidden => "hidden".into(),
                 View::Popup(Popup::Song(song)) => format!("song {}", song.title.0),
                 View::Popup(Popup::Message { message, count }) => {
@@ -674,6 +702,68 @@ mod tests {
         desk.notch.cursor_left(desk.now);
         desk.wait(400);
         assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn resting_while_music_plays_opens_the_small_player() {
+        let mut desk = Desk::new();
+        desk.plays("first");
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(350);
+        assert_eq!(desk.sees(), "player");
+        // The pause button is on the player, so pausing must not take it away.
+        desk.pauses("first");
+        desk.plays("second");
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "player");
+        desk.notch.cursor_left(desk.now);
+        desk.wait(400);
+        assert_eq!(desk.sees(), "clock");
+        assert!(!desk.wait(5_000));
+    }
+
+    #[test]
+    fn clicking_the_player_opens_the_quick_settings() {
+        let mut desk = Desk::new();
+        desk.plays("first");
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(350);
+        desk.notch.clicked(desk.now);
+        desk.notch.cursor_left(desk.now);
+        desk.wait(5_000);
+        assert_eq!(desk.sees(), "expanded");
+    }
+
+    #[test]
+    fn closing_the_music_app_closes_the_player() {
+        let mut desk = Desk::new();
+        desk.plays("first");
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(350);
+        assert!(desk.notch.now_playing(desk.now, None, false));
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn the_player_can_be_switched_off() {
+        let mut desk = Desk::new();
+        desk.notch.set_rules(Rules { player_on_hover: false, ..Rules::default() });
+        desk.plays("first");
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(350);
+        assert_eq!(desk.sees(), "expanded");
+    }
+
+    #[test]
+    fn resting_on_a_new_song_turns_it_into_the_player() {
+        let mut desk = Desk::new();
+        desk.plays("second");
+        desk.wait(400);
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(349);
+        assert_eq!(desk.sees(), "song second");
+        desk.wait(1);
+        assert_eq!(desk.sees(), "player");
     }
 
     #[test]
