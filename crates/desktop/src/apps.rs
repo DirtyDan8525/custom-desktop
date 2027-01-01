@@ -237,8 +237,8 @@ unsafe fn read_bitmap(bitmap: HBITMAP) -> Option<Picture> {
             return None;
         }
         // Very old icons have no transparency at all and would come out invisible.
-        if pixels.chunks_exact(4).all(|pixel| pixel[3] == 0) {
-            pixels.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
+        if pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
+            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel[3] = 255);
         }
         Some(Picture { width: width as u32, height: height as u32, pixels })
     }
