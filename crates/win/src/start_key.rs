@@ -309,11 +309,11 @@ fn full_screen() -> bool {
     }
     let mut window = RECT::default();
     let mut monitor = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    unsafe {
+    let known = unsafe {
         GetWindowRect(front, &mut window).is_ok()
             && GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST), &mut monitor).as_bool()
-    }
-    &&fills(&window, &monitor.rcMonitor)
+    };
+    known && fills(&window, &monitor.rcMonitor)
 }
 
 fn fills(window: &RECT, monitor: &RECT) -> bool {
