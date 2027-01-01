@@ -1,0 +1,433 @@
+//! How big the notch is and where everything in it goes, for every state. The drawing side asks
+//! for a layout when something changes, draws it, and animates from the old one to the new one.
+//!
+//! Everything is in pixels at 100% scale, measured from the top left corner of the notch. The
+//! notch itself belongs in the middle of the top edge of the screen.
+
+use crate::notch::{Popup, View};
+use crate::notch_style::{Item, NotchStyle};
+
+const EDGE: f32 = 12.0;
+const GAP: f32 = 8.0;
+/// Resting icons, and the covers and toggles that go with them.
+const ICON: f32 = 16.0;
+const BUTTON: f32 = 28.0;
+const COVER: f32 = 48.0;
+const LINE: f32 = 18.0;
+const BAR: f32 = 4.0;
+const TOGGLE: f32 = 40.0;
+const VOLUME_ROW: f32 = 28.0;
+/// A long title is cut off instead of making the notch huge.
+const LONGEST_RESTING_TITLE: f32 = 160.0;
+const PLAYER_WIDTH: f32 = 300.0;
+const PANEL_WIDTH: f32 = 320.0;
+const POPUP_WIDTH: (f32, f32) = (200.0, 360.0);
+const MOST_APPS: usize = 5;
+
+/// What the layout depends on. Text widths are measured by the drawing side, at 100% scale.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Facts {
+    pub screen: (f32, f32),
+    pub clock_width: f32,
+    pub date_width: f32,
+    /// The title of the song. `None` if there is no song, playing or paused.
+    pub song_width: Option<f32>,
+    /// Whether the player says how far along the song is.
+    pub has_progress: bool,
+    /// The wider of the two lines of the pop-up.
+    pub popup_width: f32,
+    pub has_wifi: bool,
+    pub has_bluetooth: bool,
+    /// How many apps have a volume.
+    pub apps: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Clock,
+    Date,
+    Cover,
+    SongTitle,
+    SongArtist,
+    /// The whole bar. Fill it with `Progress::fraction`.
+    SongProgress,
+    Previous,
+    PlayPause,
+    Next,
+    /// An icon while resting, a button with a name in the quick settings.
+    Wifi,
+    Bluetooth,
+    VolumeIcon,
+    /// One app's volume, counted in the order `Volumes` gives them.
+    AppVolume(usize),
+    /// The app a message came from.
+    PopupIcon,
+    /// Who a message is from.
+    PopupTitle,
+    PopupText,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Rect {
+    const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self { x, y, width, height }
+    }
+
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
+    }
+}
+
+/// All zero and empty while the notch is hidden.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    pub width: f32,
+    pub height: f32,
+    /// For the two bottom corners.
+    pub radius: f32,
+    pub parts: Vec<(Part, Rect)>,
+}
+
+impl Layout {
+    pub fn part_at(&self, x: f32, y: f32) -> Option<Part> {
+        self.parts.iter().find(|(_, place)| place.contains(x, y)).map(|(part, _)| *part)
+    }
+
+    fn sized(width: f32, height: f32, style: &NotchStyle) -> Self {
+        let radius = (style.corner_radius as f32).min(height).min(width / 2.0);
+        Self { width, height, radius, parts: Vec::new() }
+    }
+
+    fn put(&mut self, part: Part, x: f32, y: f32, width: f32, height: f32) {
+        self.parts.push((part, Rect::new(x, y, width, height)));
+    }
+}
+
+pub fn solve(view: &View<'_>, style: &NotchStyle, facts: &Facts) -> Layout {
+    match view {
+        View::Hidden => Layout::default(),
+        View::Clock => resting(style, facts),
+        View::Popup(popup) => pop_up(popup, style, facts),
+        View::Player => player(style, facts),
+        View::Expanded => quick_settings(style, facts),
+    }
+}
+
+/// Everything in one row, centered. What does not fit on the screen is left out.
+fn resting(style: &NotchStyle, facts: &Facts) -> Layout {
+    let height = style.height as f32;
+    let room = facts.screen.0 - 2.0 * EDGE;
+    let mut row: Vec<(Part, f32)> = Vec::new();
+    let mut used = 0.0;
+    for item in style.resting.iter() {
+        let parts: &[(Part, f32)] = match item {
+            Item::Clock => &[(Part::Clock, facts.clock_width)],
+            Item::Date => &[(Part::Date, facts.date_width)],
+            Item::NowPlaying => match facts.song_width {
+                Some(title) => {
+                    &[(Part::Cover, ICON + 4.0), (Part::SongTitle, title.min(LONGEST_RESTING_TITLE))]
+                }
+                None => &[],
+            },
+            Item::Wifi if facts.has_wifi => &[(Part::Wifi, ICON)],
+            Item::Bluetooth if facts.has_bluetooth => &[(Part::Bluetooth, ICON)],
+            Item::Volume => &[(Part::VolumeIcon, ICON)],
+            _ => &[],
+        };
+        let needs: f32 = parts.iter().map(|(_, width)| width + GAP).sum();
+        // The very last gap is not really there.
+        if used + needs - GAP <= room {
+            used += needs;
+            row.extend_from_slice(parts);
+        }
+    }
+    let content = (used - GAP).max(0.0);
+    let width = (style.width as f32).max(content + 2.0 * EDGE).min(facts.screen.0);
+
+    let mut layout = Layout::sized(width, height, style);
+    let mut x = (width - content) / 2.0;
+    for (part, size) in row {
+        let tall = if matches!(part, Part::Clock | Part::Date | Part::SongTitle) { LINE } else { size };
+        let tall = tall.min(height);
+        layout.put(part, x, (height - tall) / 2.0, size, tall);
+        x += size + GAP;
+    }
+    layout
+}
+
+fn pop_up(popup: &Popup, style: &NotchStyle, facts: &Facts) -> Layout {
+    let icon = 2.0 * LINE;
+    let (narrowest, widest) = POPUP_WIDTH;
+    let wanted = (2.0 * EDGE + icon + GAP + facts.popup_width).clamp(narrowest, widest);
+    let width = wanted.min(facts.screen.0);
+    let (picture, title, text) = match popup {
+        Popup::Message { .. } => (Part::PopupIcon, Part::PopupTitle, Part::PopupText),
+        Popup::Song(_) => (Part::Cover, Part::SongTitle, Part::SongArtist),
+    };
+    let mut layout = Layout::sized(width, icon + 2.0 * GAP, style);
+    let x = EDGE + icon + GAP;
+    let room = (width - x - EDGE).max(0.0);
+    layout.put(picture, EDGE, GAP, icon, icon);
+    layout.put(title, x, GAP, room, LINE);
+    layout.put(text, x, GAP + LINE, room, LINE);
+    layout
+}
+
+fn player(style: &NotchStyle, facts: &Facts) -> Layout {
+    let width = PLAYER_WIDTH.min(facts.screen.0);
+    let mut layout = Layout::sized(width, COVER + 2.0 * EDGE, style);
+    song(&mut layout, EDGE, facts);
+    layout
+}
+
+/// Cover, title, artist, progress and buttons in one strip as high as the cover.
+fn song(layout: &mut Layout, y: f32, facts: &Facts) {
+    let buttons = layout.width - EDGE - 3.0 * BUTTON;
+    let x = EDGE + COVER + GAP;
+    let room = (buttons - GAP - x).max(0.0);
+    layout.put(Part::Cover, EDGE, y, COVER, COVER);
+    // Without progress the two lines sit in the middle.
+    let top = if facts.has_progress { y } else { y + (COVER - 2.0 * LINE) / 2.0 };
+    layout.put(Part::SongTitle, x, top, room, LINE);
+    layout.put(Part::SongArtist, x, top + LINE, room, LINE);
+    if facts.has_progress {
+        layout.put(Part::SongProgress, x, y + COVER - BAR, room, BAR);
+    }
+    for (index, button) in [Part::Previous, Part::PlayPause, Part::Next].into_iter().enumerate() {
+        layout.put(button, buttons + index as f32 * BUTTON, y + (COVER - BUTTON) / 2.0, BUTTON, BUTTON);
+    }
+}
+
+/// One block per item, top to bottom. Two small ones after each other share a row. What does not
+/// fit on the screen is left out.
+fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
+    let width = PANEL_WIDTH.min(facts.screen.0);
+    let full = width - 2.0 * EDGE;
+    let mut layout = Layout::sized(width, 0.0, style);
+    let mut bottom = EDGE;
+    // The row that still has room for a second small block: its number in `parts`, and its height.
+    let mut half: Option<(usize, f32)> = None;
+
+    for item in style.expanded.iter() {
+        let height = match item {
+            Item::Clock | Item::Date => LINE,
+            Item::Wifi if facts.has_wifi => TOGGLE,
+            Item::Bluetooth if facts.has_bluetooth => TOGGLE,
+            Item::NowPlaying if facts.song_width.is_some() => COVER,
+            Item::Volume if facts.apps > 0 => facts.apps.min(MOST_APPS) as f32 * VOLUME_ROW,
+            _ => continue,
+        };
+        let small = match item {
+            Item::Clock => Some(Part::Clock),
+            Item::Date => Some(Part::Date),
+            Item::Wifi => Some(Part::Wifi),
+            Item::Bluetooth => Some(Part::Bluetooth),
+            _ => None,
+        };
+        // Only blocks of the same height look right next to each other.
+        if let (Some(part), Some((first, beside))) = (small, half)
+            && beside == height
+        {
+            let place = &mut layout.parts[first].1;
+            place.width = (full - GAP) / 2.0;
+            let (x, y, width) = (place.x + place.width + GAP, place.y, place.width);
+            layout.put(part, x, y, width, height);
+            half = None;
+            continue;
+        }
+        let y = if layout.parts.is_empty() { bottom } else { bottom + GAP };
+        if y + height + EDGE > facts.screen.1 {
+            continue;
+        }
+        half = small.map(|_| (layout.parts.len(), height));
+        match (small, item) {
+            (Some(part), _) => layout.put(part, EDGE, y, full, height),
+            (None, Item::NowPlaying) => song(&mut layout, y, facts),
+            _ => {
+                for app in 0..facts.apps.min(MOST_APPS) {
+                    layout.put(Part::AppVolume(app), EDGE, y + app as f32 * VOLUME_ROW, full, VOLUME_ROW);
+                }
+            }
+        }
+        bottom = y + height;
+    }
+    if layout.parts.is_empty() {
+        // Everything was taken out, so there is nothing to open.
+        return resting(style, facts);
+    }
+    Layout { parts: layout.parts, ..Layout::sized(width, bottom + EDGE, style) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notch::Song;
+    use crate::notch_style::Items;
+
+    fn facts() -> Facts {
+        Facts {
+            screen: (1920.0, 1080.0),
+            clock_width: 40.0,
+            date_width: 90.0,
+            song_width: Some(500.0),
+            has_progress: true,
+            popup_width: 150.0,
+            has_wifi: true,
+            has_bluetooth: true,
+            apps: 3,
+        }
+    }
+
+    fn with(resting: &[Item], expanded: &[Item]) -> NotchStyle {
+        NotchStyle {
+            resting: Items::new(resting.iter().copied()),
+            expanded: Items::new(expanded.iter().copied()),
+            ..Default::default()
+        }
+    }
+
+    fn song_popup() -> Popup {
+        Popup::Song(Song { title: "title".into(), artist: "artist".into() })
+    }
+
+    fn parts(layout: &Layout) -> Vec<Part> {
+        layout.parts.iter().map(|(part, _)| *part).collect()
+    }
+
+    /// Nothing may stick out of the notch or lie on top of something else.
+    fn check(layout: &Layout) {
+        for (index, (part, a)) in layout.parts.iter().enumerate() {
+            let inside = a.x >= 0.0
+                && a.y >= 0.0
+                && a.x + a.width <= layout.width + 0.01
+                && a.y + a.height <= layout.height + 0.01;
+            assert!(inside && a.width >= 0.0, "{part:?} sticks out: {a:?} of {layout:?}");
+            for (other, b) in &layout.parts[index + 1..] {
+                let apart = a.x + a.width <= b.x + 0.01
+                    || b.x + b.width <= a.x + 0.01
+                    || a.y + a.height <= b.y + 0.01
+                    || b.y + b.height <= a.y + 0.01;
+                assert!(apart, "{part:?} lies on {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn resting_is_just_a_clock_in_the_middle() {
+        let layout = solve(&View::Clock, &NotchStyle::default(), &facts());
+        assert_eq!((layout.width, layout.height, layout.radius), (140.0, 32.0, 14.0));
+        assert_eq!(layout.parts, [(Part::Clock, Rect::new(50.0, 7.0, 40.0, 18.0))]);
+    }
+
+    #[test]
+    fn more_things_make_it_wider_and_keep_their_order() {
+        let style = with(&[Item::Wifi, Item::Clock, Item::NowPlaying], &[]);
+        let layout = solve(&View::Clock, &style, &facts());
+        assert_eq!(parts(&layout), [Part::Wifi, Part::Clock, Part::Cover, Part::SongTitle]);
+        assert_eq!(layout.width, 24.0 + 16.0 + 40.0 + 20.0 + 160.0 + 3.0 * 8.0);
+        check(&layout);
+    }
+
+    #[test]
+    fn missing_things_take_no_room() {
+        let none = Facts { song_width: None, has_wifi: false, has_bluetooth: false, ..facts() };
+        let layout = solve(&View::Clock, &with(&Item::ALL, &[]), &none);
+        assert_eq!(parts(&layout), [Part::Clock, Part::Date, Part::VolumeIcon]);
+    }
+
+    #[test]
+    fn an_empty_notch_keeps_its_size() {
+        let layout = solve(&View::Clock, &with(&[], &[]), &facts());
+        assert_eq!((layout.width, layout.parts.len()), (140.0, 0));
+        let opened = solve(&View::Expanded, &with(&[], &[]), &facts());
+        assert_eq!(opened, layout);
+    }
+
+    #[test]
+    fn the_player_is_small_and_complete() {
+        let layout = solve(&View::Player, &NotchStyle::default(), &facts());
+        assert_eq!((layout.width, layout.height), (300.0, 72.0));
+        let expected = [
+            Part::Cover,
+            Part::SongTitle,
+            Part::SongArtist,
+            Part::SongProgress,
+            Part::Previous,
+            Part::PlayPause,
+            Part::Next,
+        ];
+        assert_eq!(parts(&layout), expected);
+        check(&layout);
+    }
+
+    #[test]
+    fn a_player_without_progress_has_no_bar() {
+        let unknown = Facts { has_progress: false, ..facts() };
+        let layout = solve(&View::Player, &NotchStyle::default(), &unknown);
+        assert!(!parts(&layout).contains(&Part::SongProgress));
+        assert_eq!(layout.height, 72.0);
+        check(&layout);
+    }
+
+    #[test]
+    fn small_blocks_share_a_row() {
+        let layout = solve(&View::Expanded, &with(&[], &[Item::Wifi, Item::Bluetooth]), &facts());
+        assert_eq!(layout.height, 64.0);
+        assert_eq!(layout.parts[0].1.width, 144.0);
+        check(&layout);
+        let alone = solve(&View::Expanded, &with(&[], &[Item::Wifi, Item::Volume]), &facts());
+        assert_eq!(alone.parts[0].1.width, 296.0);
+        check(&alone);
+    }
+
+    #[test]
+    fn finds_what_was_clicked() {
+        let layout = solve(&View::Player, &NotchStyle::default(), &facts());
+        let next = layout.parts.last().unwrap().1;
+        assert_eq!(layout.part_at(next.x + 1.0, next.y + 1.0), Some(Part::Next));
+        assert_eq!(layout.part_at(1.0, 1.0), None);
+    }
+
+    #[test]
+    fn hidden_is_nothing() {
+        assert_eq!(solve(&View::Hidden, &NotchStyle::default(), &facts()), Layout::default());
+    }
+
+    #[test]
+    fn corners_are_never_rounder_than_the_notch() {
+        let style = NotchStyle { height: 20, corner_radius: 40, ..Default::default() };
+        assert_eq!(solve(&View::Clock, &style, &facts()).radius, 20.0);
+    }
+
+    /// Every order of every item, in every state, on normal and tiny screens.
+    #[test]
+    fn nothing_ever_overlaps_or_sticks_out() {
+        let popup = song_popup();
+        for start in 0..Item::ALL.len() {
+            for count in 0..=Item::ALL.len() {
+                let items: Vec<_> = Item::ALL.into_iter().cycle().skip(start).take(count).collect();
+                let reversed: Vec<_> = items.iter().rev().copied().collect();
+                for items in [items, reversed] {
+                    for (screen, height) in
+                        [((3840.0, 2160.0), 64), ((800.0, 600.0), 32), ((240.0, 200.0), 20)]
+                    {
+                        let style = NotchStyle { height, ..with(&items, &items) };
+                        let facts = Facts { screen, apps: 40, ..facts() };
+                        for view in [View::Clock, View::Popup(&popup), View::Player, View::Expanded] {
+                            let layout = solve(&view, &style, &facts);
+                            check(&layout);
+                            assert!(layout.width <= screen.0 && layout.height <= screen.1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
