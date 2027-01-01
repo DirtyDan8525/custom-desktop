@@ -134,17 +134,8 @@ Set-Content "$data/settings.toml" ""
 
 # A player that only says what is on. Nothing makes a sound.
 Wait-Until "the notch rests again" { (Notch-High) -eq $rest }
-$songs = @'
-$null = [Windows.Media.Playback.MediaPlayer, Windows.Media, ContentType = WindowsRuntime]
-$p = [Windows.Media.Playback.MediaPlayer]::new(); $p.CommandManager.IsEnabled = $false
-$c = $p.SystemMediaTransportControls; $c.IsEnabled = $true; $c.IsPlayEnabled = $true; $c.IsPauseEnabled = $true; $c.IsNextEnabled = $true; $c.IsPreviousEnabled = $true
-$t = [Windows.Media.SystemMediaTransportControlsTimelineProperties, Windows.Media, ContentType = WindowsRuntime]::new()
-$t.EndTime = [TimeSpan]::FromSeconds(200); $t.MaxSeekTime = $t.EndTime; $t.Position = [TimeSpan]::FromSeconds(80); $c.UpdateTimelineProperties($t)
-$d = $c.DisplayUpdater; $d.Type = 'Music'; $d.MusicProperties.Title = 'A Test Song'; $d.MusicProperties.Artist = 'Nobody in Particular'; $d.Update(); $c.PlaybackStatus = 'Playing'
-Start-Sleep 60
-'@
-$code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($songs))
-$player = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-EncodedCommand', $code
+cargo build -q --release --locked -p cd-win --example player
+$player = Start-Process "$Bin/examples/player.exe" -PassThru -NoNewWindow
 Wait-Until "a new song pops up" { (Notch-High) -gt $rest }
 Start-Sleep -Milliseconds 700
 Notch-Shot "notch-song"
