@@ -27,6 +27,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # Uses the real services, so it can show a problem here but never fail the check.
+      - name: Live weather
+        continue-on-error: true
+        timeout-minutes: 5
+        run: cargo test -p cd-win --test live --locked -- --ignored --nocapture
       - name: Build
         run: cargo build --workspace --release --locked
       - name: Run it

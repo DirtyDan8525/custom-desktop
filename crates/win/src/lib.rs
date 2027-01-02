@@ -3,14 +3,18 @@
 
 pub mod autostart;
 pub mod desktop_layer;
+pub mod http;
 pub mod installed;
 pub mod instance;
+pub mod live;
+pub mod location;
 pub mod media;
 pub mod quiet;
 pub mod radios;
 pub mod start_key;
 pub mod taskbar;
 pub mod volume;
+pub mod wake;
 pub mod watch;
 mod worker;
 
