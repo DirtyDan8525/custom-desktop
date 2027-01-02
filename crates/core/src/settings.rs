@@ -7,9 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::notch_style::NotchStyle;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Which defaults this file was made with. Leave it alone.
+    #[serde(default)]
+    pub version: u32,
     /// Start when you sign in to Windows.
     pub start_with_windows: bool,
     pub look: Look,
@@ -28,6 +31,8 @@ pub struct Look {
     /// `"auto"` blurs what is behind the glass whenever Windows can. `"blur"` always tries to, and
     /// `"simple"` is plain see-through glass.
     pub glass: GlassMode,
+    /// `"auto"` is the font of Windows. Or the name of any installed font.
+    pub font: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +54,10 @@ pub struct Dock {
     pub icon_size: u32,
     /// How round the corners are, in pixels at 100% scale.
     pub corner_radius: u32,
-    /// Stop other windows from going underneath the dock.
+    /// Slide away while a window is where the dock is. Touching the edge of the screen with the
+    /// mouse brings it back.
+    pub auto_hide: bool,
+    /// Stop maximized windows above the dock, which leaves a strip of wallpaper around it.
     pub reserve_space: bool,
     /// Pinned apps, left to right: shortcuts, programs, or `shell:AppsFolder\...`.
     pub pinned: Vec<String>,
@@ -57,9 +65,24 @@ pub struct Dock {
     pub pins_imported: bool,
 }
 
+/// Goes up when a default changes that is already saved in everybody's file.
+const VERSION: u32 = 1;
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            start_with_windows: false,
+            look: Look::default(),
+            dock: Dock::default(),
+            notch: NotchStyle::default(),
+        }
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
-        Self { glass_color: "auto".into(), glass_strength: 45, glass: GlassMode::Auto }
+        Self { glass_color: "auto".into(), glass_strength: 45, glass: GlassMode::Auto, font: "auto".into() }
     }
 }
 
@@ -68,9 +91,10 @@ impl Default for Dock {
         Self {
             enabled: true,
             gap: 12,
-            icon_size: 32,
-            corner_radius: 16,
-            reserve_space: true,
+            icon_size: 44,
+            corner_radius: 22,
+            auto_hide: true,
+            reserve_space: false,
             pinned: Vec::new(),
             pins_imported: false,
         }
@@ -81,7 +105,27 @@ const HEADER: &str = "# Custom Desktop settings. Save this file and changes appl
 
 impl Settings {
     pub fn parse(text: &str) -> Result<Self, String> {
-        toml::from_str::<Self>(text).map(Self::clamped).map_err(|error| error.to_string())
+        Self::parse_any(text).map(|(settings, _)| settings)
+    }
+
+    /// Also says whether old defaults were replaced.
+    fn parse_any(text: &str) -> Result<(Self, bool), String> {
+        let mut settings: Self = toml::from_str(text).map_err(|error| error.to_string())?;
+        // The first version wrote every default into the file. A file without the pins was typed
+        // by somebody, who meant it.
+        let outdated = settings.version < 1 && settings.dock.pins_imported;
+        if outdated {
+            let (dock, new) = (&mut settings.dock, Dock::default());
+            dock.reserve_space = false;
+            if dock.icon_size == 32 {
+                dock.icon_size = new.icon_size;
+            }
+            if dock.corner_radius == 16 {
+                dock.corner_radius = new.corner_radius;
+            }
+        }
+        settings.version = VERSION.max(settings.version);
+        Ok((settings.clamped(), outdated))
     }
 
     /// Out-of-range numbers are pulled back to something usable instead of being refused.
@@ -101,7 +145,14 @@ impl Settings {
     /// Reads the file, creating it on first run. A broken file is reported and left untouched.
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text),
+            Ok(text) => {
+                let (settings, outdated) = Self::parse_any(&text)?;
+                // Written down, so that choosing the old value from now on is respected.
+                if outdated && let Err(error) = settings.save(path) {
+                    log::warn!("could not update the settings file: {error}");
+                }
+                Ok(settings)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let settings = Self::default();
                 settings.save(path).map_err(|error| error.to_string())?;
@@ -142,6 +193,31 @@ mod tests {
         let settings = Settings::parse("[dock]\ngap = 20\n").unwrap();
         assert_eq!(settings.dock.gap, 20);
         assert_eq!(settings.dock.icon_size, Dock::default().icon_size);
+    }
+
+    /// What the first version saved on its first start.
+    const FIRST_VERSION: &str = "[dock]\nenabled = true\ngap = 12\nicon_size = 32\ncorner_radius = 16\n\
+        reserve_space = true\npinned = ['a.lnk']\npins_imported = true\n";
+
+    #[test]
+    fn old_defaults_are_replaced_once() {
+        let path = temp("old-defaults");
+        std::fs::write(&path, FIRST_VERSION).unwrap();
+        let mut settings = Settings::load(&path).unwrap();
+        let expected = Dock { pinned: vec!["a.lnk".into()], pins_imported: true, ..Dock::default() };
+        assert_eq!(settings.dock, expected);
+        settings.dock.reserve_space = true;
+        settings.dock.icon_size = 32;
+        settings.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).unwrap(), settings);
+    }
+
+    #[test]
+    fn own_choices_survive_new_defaults() {
+        let old = FIRST_VERSION.replace("icon_size = 32", "icon_size = 50").replace("= 16", "= 8");
+        let dock = Settings::parse(&old).unwrap().dock;
+        assert_eq!((dock.icon_size, dock.corner_radius), (50, 8));
+        assert!(Settings::parse("[dock]\nreserve_space = true").unwrap().dock.reserve_space);
     }
 
     #[test]

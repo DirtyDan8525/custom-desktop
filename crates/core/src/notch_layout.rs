@@ -16,10 +16,13 @@ const COVER: f32 = 48.0;
 const LINE: f32 = 18.0;
 const BAR: f32 = 4.0;
 const TOGGLE: f32 = 40.0;
+/// The row with the clock and the date in the quick settings.
+const HEAD: f32 = 28.0;
+const GEAR: f32 = 28.0;
 const VOLUME_ROW: f32 = 28.0;
 /// A long title is cut off instead of making the notch huge.
 const LONGEST_RESTING_TITLE: f32 = 160.0;
-const PLAYER_WIDTH: f32 = 300.0;
+const PLAYER_WIDTH: f32 = 340.0;
 const PANEL_WIDTH: f32 = 320.0;
 const POPUP_WIDTH: (f32, f32) = (200.0, 360.0);
 const MOST_APPS: usize = 5;
@@ -58,6 +61,8 @@ pub enum Part {
     Wifi,
     Bluetooth,
     VolumeIcon,
+    /// Opens the settings.
+    Settings,
     /// One app's volume, counted in the order `Volumes` gives them.
     AppVolume(usize),
     /// The app a message came from.
@@ -221,13 +226,14 @@ fn pop_up(popup: &Popup, style: &NotchStyle, facts: &Facts) -> Layout {
 fn player(style: &NotchStyle, facts: &Facts) -> Layout {
     let width = PLAYER_WIDTH.min(facts.screen.0);
     let mut layout = Layout::sized(width, COVER + 2.0 * EDGE, style);
-    song(&mut layout, EDGE, facts);
+    song(&mut layout, EDGE, width - GEAR - GAP, facts);
+    layout.put(Part::Settings, width - EDGE - GEAR, EDGE + (COVER - GEAR) / 2.0, GEAR, GEAR);
     layout
 }
 
 /// Cover, title, artist, progress and buttons in one strip as high as the cover.
-fn song(layout: &mut Layout, y: f32, facts: &Facts) {
-    let buttons = layout.width - EDGE - 3.0 * BUTTON;
+fn song(layout: &mut Layout, y: f32, width: f32, facts: &Facts) {
+    let buttons = width - EDGE - 3.0 * BUTTON;
     let x = EDGE + COVER + GAP;
     let room = (buttons - GAP - x).max(0.0);
     layout.put(Part::Cover, EDGE, y, COVER, COVER);
@@ -255,7 +261,7 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
 
     for item in style.expanded.iter() {
         let height = match item {
-            Item::Clock | Item::Date => LINE,
+            Item::Clock | Item::Date => HEAD,
             Item::Wifi if facts.has_wifi => TOGGLE,
             Item::Bluetooth if facts.has_bluetooth => TOGGLE,
             Item::NowPlaying if facts.song_width.is_some() => COVER,
@@ -287,7 +293,7 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
         half = small.map(|_| (layout.parts.len(), height));
         match (small, item) {
             (Some(part), _) => layout.put(part, EDGE, y, full, height),
-            (None, Item::NowPlaying) => song(&mut layout, y, facts),
+            (None, Item::NowPlaying) => song(&mut layout, y, width, facts),
             _ => {
                 for app in 0..facts.apps.min(MOST_APPS) {
                     layout.put(Part::AppVolume(app), EDGE, y + app as f32 * VOLUME_ROW, full, VOLUME_ROW);
@@ -300,7 +306,40 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
         // Everything was taken out, so there is nothing to open.
         return resting(style, facts);
     }
+    if add_gear(&mut layout.parts, width, bottom + EDGE, facts) {
+        bottom += GEAR + GAP;
+    }
     Layout { parts: layout.parts, ..Layout::sized(width, bottom + EDGE, style) }
+}
+
+/// Goes in the top right corner, next to the clock or the date. If neither is up there, everything
+/// else moves down. Returns whether it did.
+fn add_gear(parts: &mut Vec<(Part, Rect)>, width: f32, height: f32, facts: &Facts) -> bool {
+    let gear = Rect::new(width - EDGE - GEAR, EDGE, GEAR, GEAR);
+    let room = gear.x - GAP - EDGE;
+    let first = parts.iter().filter(|(_, place)| place.y == EDGE).count();
+    let text = matches!(parts[0].0, Part::Clock | Part::Date);
+    let down = !text && height + GEAR + GAP <= facts.screen.1;
+    if text {
+        let each = (room - GAP * (first - 1) as f32) / first as f32;
+        for (index, (_, place)) in parts[..first].iter_mut().enumerate() {
+            (place.x, place.width) = (EDGE + index as f32 * (each + GAP), each);
+        }
+        // The date is long, and the clock can do with less than half.
+        let clock = parts[..first].iter().position(|(part, _)| *part == Part::Clock);
+        if let (Some(clock), 2) = (clock, first) {
+            let spare = (each - facts.clock_width).max(0.0);
+            parts[clock].1.width -= spare;
+            parts[1 - clock].1.width += spare;
+            parts[1].1.x += if clock == 0 { -spare } else { spare };
+        }
+    } else if down {
+        parts.iter_mut().for_each(|(_, place)| place.y += GEAR + GAP);
+    }
+    if text || down {
+        parts.push((Part::Settings, gear));
+    }
+    down
 }
 
 #[cfg(test)]
@@ -391,7 +430,7 @@ mod tests {
     #[test]
     fn the_player_is_small_and_complete() {
         let layout = solve(&View::Player, &NotchStyle::default(), &facts());
-        assert_eq!((layout.width, layout.height), (300.0, 72.0));
+        assert_eq!((layout.width, layout.height), (340.0, 72.0));
         let expected = [
             Part::Cover,
             Part::SongTitle,
@@ -400,6 +439,7 @@ mod tests {
             Part::Previous,
             Part::PlayPause,
             Part::Next,
+            Part::Settings,
         ];
         assert_eq!(parts(&layout), expected);
         check(&layout);
@@ -417,7 +457,7 @@ mod tests {
     #[test]
     fn small_blocks_share_a_row() {
         let layout = solve(&View::Expanded, &with(&[], &[Item::Wifi, Item::Bluetooth]), &facts());
-        assert_eq!(layout.height, 64.0);
+        assert_eq!(layout.height, 100.0);
         assert_eq!(layout.parts[0].1.width, 144.0);
         check(&layout);
         let alone = solve(&View::Expanded, &with(&[], &[Item::Wifi, Item::Volume]), &facts());
@@ -426,9 +466,23 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_are_always_in_the_top_right_corner() {
+        let gear = |items: &[Item]| {
+            let layout = solve(&View::Expanded, &with(&[], items), &facts());
+            check(&layout);
+            layout.parts.into_iter().find(|(part, _)| *part == Part::Settings).unwrap().1
+        };
+        let corner = Rect::new(280.0, 12.0, 28.0, 28.0);
+        for items in [&[Item::Clock][..], &[Item::Date, Item::Clock, Item::Volume], &[Item::Volume]] {
+            assert_eq!(gear(items), corner);
+        }
+        assert!(!parts(&solve(&View::Clock, &with(&Item::ALL, &[]), &facts())).contains(&Part::Settings));
+    }
+
+    #[test]
     fn finds_what_was_clicked() {
         let layout = solve(&View::Player, &NotchStyle::default(), &facts());
-        let next = layout.parts.last().unwrap().1;
+        let next = layout.parts[6].1;
         assert_eq!(layout.part_at(next.x + 1.0, next.y + 1.0), Some(Part::Next));
         assert_eq!(layout.part_at(1.0, 1.0), None);
     }

@@ -33,6 +33,7 @@ The notch and the glass can be changed in `settings.toml`, and changes show righ
 ```toml
 [look]
 glass = "auto"        # or "blur", or "simple" for plain see-through glass
+font = "auto"         # the font of Windows, or the name of any installed font
 
 [notch]
 enabled = true

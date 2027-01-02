@@ -1,5 +1,6 @@
 //! Everything that does not need Windows, so it can be tested on any machine.
 
+pub mod autohide;
 pub mod calendar;
 pub mod dock;
 pub mod exit;
@@ -11,6 +12,7 @@ pub mod notch;
 pub mod notch_layout;
 pub mod notch_style;
 pub mod paths;
+pub mod picture;
 pub mod private;
 pub mod progress;
 pub mod restart;

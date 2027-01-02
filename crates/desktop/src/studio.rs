@@ -13,7 +13,8 @@ use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
 use windows::System::DispatcherQueueController;
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionDrawingSurface, CompositionGraphicsDevice, CompositionObject, Compositor, SpriteVisual, Visual,
+    AnimationIterationBehavior, CompositionDrawingSurface, CompositionEasingFunction,
+    CompositionGraphicsDevice, CompositionObject, Compositor, ShapeVisual, SpriteVisual, Visual,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
@@ -34,8 +35,11 @@ use windows::Win32::System::WinRT::Composition::{
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use windows::core::{HSTRING, Interface, Result};
+use windows::Win32::UI::WindowsAndMessaging::{
+    PostMessageW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    WM_APP,
+};
+use windows::core::{BOOL, HSTRING, Interface, Result, h};
 use windows_numerics::{Matrix3x2, Vector2, Vector3};
 use windows_time::TimeSpan;
 
@@ -48,6 +52,8 @@ pub const GRAPHICS_LOST: u32 = WM_APP + 3;
 
 thread_local! {
     static STUDIO: RefCell<Weak<Studio>> = const { RefCell::new(Weak::new()) };
+    /// From the settings. Empty is the one of Windows.
+    static FONT: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 pub fn white(alpha: u8) -> Color {
@@ -176,6 +182,15 @@ pub fn existing() -> Option<Rc<Studio>> {
     STUDIO.with_borrow(Weak::upgrade)
 }
 
+/// Call before anything draws, and again when the settings changed. Everybody draws again then.
+pub fn set_font(family: &str) {
+    if FONT.replace(family.to_owned()) != family
+        && let Some(studio) = existing()
+    {
+        studio.fonts.choose(family);
+    }
+}
+
 /// Makes a new graphics device after a driver restart. Everybody has to draw again after this.
 pub fn revive() {
     let Some(studio) = existing() else { return };
@@ -200,7 +215,7 @@ impl Studio {
         let device =
             unsafe { compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&graphics.drawing()?)? };
         Ok(Self {
-            fonts: Fonts::new()?,
+            fonts: FONT.with_borrow(|font| Fonts::new(font))?,
             compositor,
             device,
             graphics: RefCell::new(graphics),
@@ -293,27 +308,106 @@ impl Studio {
         visual.SetClip(&self.compositor.CreateGeometricClipWithGeometry(&shape)?)
     }
 
-    /// Glides to a new value, quick at first and then gently to a stop.
+    /// A rounded box with smooth edges, also when it is tiny.
+    pub fn shape(&self, width: f32, height: f32, radius: f32, color: Color) -> Result<ShapeVisual> {
+        let outline = self.compositor.CreateRoundedRectangleGeometry()?;
+        outline.SetSize(Vector2 { x: width, y: height })?;
+        outline.SetCornerRadius(Vector2 { x: radius, y: radius })?;
+        let filled = self.compositor.CreateSpriteShapeWithGeometry(&outline)?;
+        filled.SetFillBrush(&self.compositor.CreateColorBrushWithColor(color)?)?;
+        let shape = self.compositor.CreateShapeVisual()?;
+        shape.SetSize(Vector2 { x: width, y: height })?;
+        shape.Shapes()?.Append(&filled)?;
+        Ok(shape)
+    }
+
+    /// Quick at first and then gently to a stop.
+    fn soft(&self) -> Result<CompositionEasingFunction> {
+        let (start, end) = (Vector2 { x: 0.16, y: 1.0 }, Vector2 { x: 0.3, y: 1.0 });
+        self.compositor.CreateCubicBezierEasingFunction(start, end)?.cast()
+    }
+
+    /// Glides from wherever it is now to a new value. All of these are over at once if animations
+    /// are switched off in Windows.
     pub fn glide(&self, what: &CompositionObject, property: &str, to: Vector2, time: Duration) -> Result<()> {
-        let soft = self
-            .compositor
-            .CreateCubicBezierEasingFunction(Vector2 { x: 0.16, y: 1.0 }, Vector2 { x: 0.3, y: 1.0 })?;
         let animation = self.compositor.CreateVector2KeyFrameAnimation()?;
-        animation.InsertKeyFrameWithEasingFunction(1.0, to, &soft)?;
+        animation.InsertKeyFrameWithEasingFunction(1.0, to, &self.soft()?)?;
         animation.SetDuration(span(time))?;
         what.StartAnimation(&HSTRING::from(property), &animation)
+    }
+
+    /// The same for one number, such as `Offset.X`. `from` is for things that just appeared.
+    pub fn slide(
+        &self,
+        what: &Visual,
+        property: &str,
+        from: Option<f32>,
+        to: f32,
+        time: Duration,
+    ) -> Result<()> {
+        let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
+        if let Some(from) = from {
+            animation.InsertKeyFrame(0.0, from)?;
+        }
+        animation.InsertKeyFrameWithEasingFunction(1.0, to, &self.soft()?)?;
+        animation.SetDuration(span(time))?;
+        what.StartAnimation(&HSTRING::from(property), &animation)
+    }
+
+    /// Changes the size around the middle of the visual.
+    pub fn scale(&self, what: &Visual, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
+        let size = |part: f32| Vector3 { x: part, y: part, z: 1.0 };
+        let animation = self.compositor.CreateVector3KeyFrameAnimation()?;
+        if let Some(from) = from {
+            animation.InsertKeyFrame(0.0, size(from))?;
+        }
+        animation.InsertKeyFrameWithEasingFunction(1.0, size(to), &self.soft()?)?;
+        animation.SetDuration(span(time))?;
+        what.StartAnimation(h!("Scale"), &animation)
+    }
+
+    /// Hops up this high a few times and ends where it started.
+    pub fn bounce(&self, what: &Visual, from: f32, high: f32) -> Result<()> {
+        if !moves() {
+            return Ok(());
+        }
+        let ease = |a: f32, b: f32, c: f32, d: f32| {
+            self.compositor.CreateCubicBezierEasingFunction(Vector2 { x: a, y: b }, Vector2 { x: c, y: d })
+        };
+        let (up, down) = (ease(0.2, 0.6, 0.4, 1.0)?, ease(0.6, 0.0, 0.8, 0.4)?);
+        let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
+        animation.InsertKeyFrameWithEasingFunction(0.3, from - high, &up)?;
+        animation.InsertKeyFrameWithEasingFunction(0.6, from, &down)?;
+        animation.InsertKeyFrameWithEasingFunction(0.77, from - high * 0.3, &up)?;
+        animation.InsertKeyFrameWithEasingFunction(0.94, from, &down)?;
+        animation.InsertKeyFrame(1.0, from)?;
+        animation.SetDuration(span(Duration::from_millis(760)))?;
+        animation.SetIterationBehavior(AnimationIterationBehavior::Count)?;
+        animation.SetIterationCount(3)?;
+        what.StartAnimation(h!("Offset.Y"), &animation)
     }
 
     pub fn fade(&self, what: &Visual, to: f32, wait: Duration, time: Duration) -> Result<()> {
         let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
         animation.InsertKeyFrame(1.0, to)?;
         animation.SetDuration(span(time))?;
+        let wait = if moves() { wait } else { Duration::ZERO };
         animation.SetDelayTime(TimeSpan { duration: wait.as_micros() as i64 * 10 })?;
-        what.StartAnimation(&HSTRING::from("Opacity"), &animation)
+        what.StartAnimation(h!("Opacity"), &animation)
     }
 }
 
+/// False if animations are switched off in Windows.
+pub fn moves() -> bool {
+    let mut on = BOOL::from(true);
+    let place = Some((&raw mut on).cast());
+    let flags = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
+    let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, place, flags) };
+    on.as_bool()
+}
+
 /// Windows counts time in steps of 100 nanoseconds. An animation has to take at least 1 ms.
-pub fn span(time: Duration) -> TimeSpan {
+fn span(time: Duration) -> TimeSpan {
+    let time = if moves() { time } else { Duration::ZERO };
     TimeSpan { duration: time.as_micros().max(1_000) as i64 * 10 }
 }

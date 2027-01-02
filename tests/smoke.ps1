@@ -12,7 +12,16 @@ function Wait-Until([string]$What, [scriptblock]$Check) {
         Start-Sleep -Milliseconds 250
     }
     Get-ChildItem $data -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_ }
+    if (Get-Command Screenshot -ErrorAction SilentlyContinue) { Show-Windows; Screenshot "failed" }
     throw "timed out: $What"
+}
+function Show-Windows {
+    $r = Dock-Rect
+    Write-Host "dock at $($r.L),$($r.T) to $($r.R),$($r.B), visible: $([Ui]::IsWindowVisible((Dock)))"
+    Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object {
+        $r = New-Object Ui+Rect; [Ui]::GetWindowRect($_.MainWindowHandle, [ref]$r) | Out-Null
+        Write-Host "window of $($_.Name) at $($r.L),$($r.T) to $($r.R),$($r.B), minimized: $([Ui]::IsIconic($_.MainWindowHandle))"
+    }
 }
 function Desktop { Get-Process custom-desktop -ErrorAction SilentlyContinue }
 function Guard { Get-Process custom-desktop-guard -ErrorAction SilentlyContinue }
@@ -44,11 +53,16 @@ public static class Ui {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] static extern bool SystemParametersInfoW(int a, int b, out Rect r, int f);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Put(int a, int b, IntPtr on, int f);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Get(int a, int b, out int on, int f);
+  public static bool Animations() { int on; Get(0x1042, 0, out on, 0); return on != 0; }
+  public static void Animate(bool on) { Put(0x1043, 0, (IntPtr)(on ? 1 : 0), 0); }
   public static int FreeBottom() { Rect r; SystemParametersInfoW(48, 0, out r, 0); return r.B; }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
@@ -75,16 +89,36 @@ function Notch-Shot([string]$Name) {
         Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
     } catch { Write-Host "no screenshot: $_" }
 }
+# What moves, as a few pictures below each other.
+function Frames([string]$Name, $Place) {
+    try {
+        $w = $Place.R - $Place.L + 80; $h = $Place.B - $Place.T + 20; $count = 8
+        $image = New-Object Drawing.Bitmap $w, ($h * $count); $g = [Drawing.Graphics]::FromImage($image)
+        $times = foreach ($i in 0..($count - 1)) { $g.CopyFromScreen($Place.L - 40, $Place.T - 20, 0, $h * $i, (New-Object Drawing.Size $w, $h)); [Environment]::TickCount; Start-Sleep -Milliseconds 40 }
+        $m = New-Object IO.MemoryStream; $image.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "$Name after $(($times | ForEach-Object { $_ - $times[0] }) -join ', ') ms"
+        Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
+    } catch { Write-Host "no frames: $_" }
+}
 function Screenshot([string]$Name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object Drawing.Bitmap $b.Width, $b.Height
     try { [Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); New-Item -ItemType Directory -Force shots | Out-Null; $image.Save("$PWD/shots/$Name.png"); $d = Dock-Rect; $c = $image.Clone([Drawing.Rectangle]::FromLTRB([Math]::Max(0, $d.L - 60), [Math]::Max(0, $d.T - 40), [Math]::Min($b.Width, $d.R + 60), $b.Height), $image.PixelFormat); $m = New-Object IO.MemoryStream; $c.Save($m, [Drawing.Imaging.ImageFormat]::Png); Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))" } catch { Write-Host "no screenshot: $_" }
 }
 Wait-Until "the dock window exists" { (Dock) -ne [IntPtr]::Zero }
+# Windows that are already there may lie where the dock goes.
+Show-Windows
+Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Name -notin "explorer", "custom-desktop" } | ForEach-Object { [Ui]::ShowWindow($_.MainWindowHandle, 6) | Out-Null }
+Wait-Until "the dock is there when nothing is in its way" { [Ui]::IsWindowVisible((Dock)) }
+Start-Sleep 1
 $before = Dock-Rect
+$animated = [Ui]::Animations()
+[Ui]::Animate($true)
+Write-Host "animations were on: $animated, now: $([Ui]::Animations())"
 $form = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',"Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Dock test window'; `$f.StartPosition = 'Manual'; `$f.Location = '80,80'; [Windows.Forms.Application]::Run(`$f)"
 function Test-Window { [Ui]::FindWindowW([NullString]::Value, "Dock test window") }
 Wait-Until "a test window opens" { (Test-Window) -ne [IntPtr]::Zero }
+Frames "frames-enter" $before
 Wait-Until "the dock grows for it" { $r = Dock-Rect; [Ui]::IsWindowVisible((Dock)) -and ($r.R - $r.L) -gt ($before.R - $before.L) }
 Start-Sleep 1
 $r = Dock-Rect
@@ -99,6 +133,39 @@ Start-Sleep 1
 Wait-Until "clicking again brings it back" { -not [Ui]::IsIconic((Test-Window)) }
 Start-Sleep 1
 Screenshot "dock-hover"
+# A maximized window uses the whole screen, and the dock gets out of its way.
+$wide = [Ui]::GetSystemMetrics(0); $tall = [Ui]::GetSystemMetrics(1); $middle = [int]($wide / 2)
+function Dock-Out { [Ui]::IsWindowVisible((Dock)) }
+[Ui]::SetCursorPos(200, 200) | Out-Null
+Start-Sleep 1
+if (-not (Dock-Out)) { throw "the dock hides although nothing is in its way" }
+$free = [Ui]::FreeBottom()
+Write-Host "screen $($wide)x$tall, free down to $free"
+[Ui]::ShowWindow((Test-Window), 3) | Out-Null
+Frames "frames-away" $r
+Wait-Until "the dock slides away for a maximized window" { -not (Dock-Out) }
+Start-Sleep 1
+if (Dock-Out) { throw "the dock did not stay away" }
+Screenshot "dock-away"
+[Ui]::SetCursorPos(300, $tall - 1) | Out-Null
+Frames "frames-back" $r
+Wait-Until "touching the edge brings it back" { Dock-Out }
+[Ui]::SetCursorPos($middle, $r.T + 30) | Out-Null
+Start-Sleep 2
+if (-not (Dock-Out)) { throw "the dock left while the mouse was on it" }
+Screenshot "dock-over-window"
+[Ui]::SetCursorPos(200, 200) | Out-Null
+Wait-Until "it leaves again after the mouse" { -not (Dock-Out) }
+[Ui]::ShowWindow((Test-Window), 9) | Out-Null
+Wait-Until "it comes back when there is room" { Dock-Out }
+Start-Sleep 1
+[Ui]::Animate($false)
+[Ui]::ShowWindow((Test-Window), 3) | Out-Null
+Frames "frames-animations-off" $r
+Wait-Until "it also hides without animations" { -not (Dock-Out) }
+[Ui]::ShowWindow((Test-Window), 9) | Out-Null
+Wait-Until "and comes back" { Dock-Out }
+[Ui]::Animate($true)
 # The notch.
 $wide = [Ui]::GetSystemMetrics(0); $tall = [Ui]::GetSystemMetrics(1); $middle = [int]($wide / 2)
 Wait-Until "the notch is at the top, in the middle" { [Ui]::IsWindowVisible((Notch)) -and (Notch-InPlace) }
@@ -107,9 +174,17 @@ Write-Host "notch is $rest high"
 Notch-Shot "notch-rest"
 $front = [Ui]::GetForegroundWindow()
 [Ui]::SetCursorPos($middle, 10) | Out-Null
+Start-Sleep -Milliseconds 250
+Frames "frames-notch" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 90 }
 Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
 Start-Sleep 1
 Notch-Shot "notch-open"
+$settings = Join-Path $Bin "custom-desktop-settings.exe"
+$borrowed = -not (Test-Path $settings)
+if ($borrowed) { Copy-Item "$env:SystemRoot/System32/whoami.exe" $settings }
+[Ui]::Click($middle + 134, 26)
+Wait-Until "the wheel opens the settings" { Log-Has desktop "settings opened" }
+if ($borrowed) { Start-Sleep 1; Remove-Item $settings }
 [Ui]::SetCursorPos(200, 400) | Out-Null
 Wait-Until "it closes when the mouse leaves" { (Notch-High) -eq $rest }
 [Ui]::Click($middle, 10); [Ui]::SetCursorPos(200, 400) | Out-Null
@@ -128,8 +203,11 @@ Start-Sleep 1
 Notch-Shot "notch-forced-blur"
 Set-Content "$data/settings.toml" "[notch]`nenabled = false"
 Wait-Until "the notch goes away when it is off" { (Notch) -eq [IntPtr]::Zero }
-Set-Content "$data/settings.toml" "[notch]`nwidth = 260`nheight = 40"
+Set-Content "$data/settings.toml" "[look]`nfont = 'Georgia'`n[notch]`nwidth = 260`nheight = 40"
 Wait-Until "it comes back in another size" { $r = Notch-Rect; ($r.R - $r.L) -ge 260 -and ($r.B - $r.T) -ge 40 }
+Wait-Until "another font can be chosen" { Log-Has desktop "font: Georgia" }
+Start-Sleep 1
+Notch-Shot "notch-font"
 Set-Content "$data/settings.toml" ""
 
 # A player that only says what is on. Nothing makes a sound.
@@ -179,7 +257,8 @@ Write-Host ("idle: app {0:n1} MB, guard {1:n1} MB private, {2:n0} ms CPU in 20 s
 Start-Sleep 40
 Write-Host "--- desktop.log"; Get-Content "$data/desktop.log" | Select-Object -Last 45
 if (-not (Log-Has desktop "of processor time")) { throw "no report after a minute" }
-$with = [Ui]::FreeBottom()
+Set-Content "$data/settings.toml" "version = 1`n[dock]`nreserve_space = true"
+Wait-Until "space can still be reserved" { [Ui]::FreeBottom() -lt $free }
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "quit closes the app and the guard" { -not (Desktop) -and -not (Guard) }
-Wait-Until "no space stays reserved" { [Ui]::FreeBottom() -gt $with }
+Wait-Until "no space stays reserved" { [Ui]::FreeBottom() -eq $free }

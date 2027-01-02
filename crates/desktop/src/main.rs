@@ -18,6 +18,8 @@ mod dock;
 #[cfg(windows)]
 mod dock_view;
 #[cfg(windows)]
+mod edge;
+#[cfg(windows)]
 mod fullscreen;
 #[cfg(windows)]
 mod glass;
