@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 pub mod autostart;
+pub mod desktop_layer;
 pub mod installed;
 pub mod instance;
 pub mod media;
