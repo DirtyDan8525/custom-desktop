@@ -34,19 +34,28 @@ fn measures_only_while_needed() {
     live.want(Source::ALL);
     let (mut system, mut batteries, mut sound) = (vec![], None, None);
     let start = Instant::now();
-    while let Some(left) = Duration::from_secs(10).checked_sub(start.elapsed()) {
+    let mut started = None;
+    while let Some(left) = Duration::from_secs(20).checked_sub(start.elapsed()) {
         match updates.recv_timeout(left) {
-            Ok(Update::System(reading)) => system.push(reading),
+            Ok(Update::System(reading)) => {
+                system.push(reading);
+                started.get_or_insert_with(|| (processor_time(), start.elapsed()));
+            }
             Ok(Update::Batteries(found)) => batteries = Some(found.len()),
             Ok(Update::Sound(levels)) => sound = Some(levels.len()),
             Err(_) => break,
         }
     }
-    let cost = processor_time() - before;
-    say(&format!("{batteries:?} batteries, {sound:?} bars, {cost:?} of processor time in 10 s"));
+    let (ready, after) = started.expect("no reading of the PC");
+    let (starting, running) = (ready - before, processor_time() - ready);
+    say(&format!("{batteries:?} batteries, {sound:?} bars"));
+    say(&format!(
+        "processor time: {starting:?} to start, {running:?} in the {:?} after",
+        start.elapsed() - after
+    ));
     system.iter().for_each(|reading| say(&format!("{reading:?}")));
 
-    let first = system.first().expect("no reading of the PC");
+    let first = system[0];
     assert!(first.cpu.is_some_and(|part| (0.0..=1.0).contains(&part)));
     assert!(first.memory.is_some_and(|part| part > 0.0 && part < 1.0));
     assert!(batteries.is_some(), "no list of batteries");
