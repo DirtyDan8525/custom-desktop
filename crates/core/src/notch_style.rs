@@ -87,6 +87,7 @@ impl<'de> Deserialize<'de> for Items {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotchStyle {
+    pub enabled: bool,
     /// Width while resting. It grows by itself if the things in it need more room.
     #[serde(deserialize_with = "within::<_, 60, 800>")]
     pub width: u32,
@@ -110,13 +111,21 @@ pub struct NotchStyle {
 impl Default for NotchStyle {
     fn default() -> Self {
         Self {
+            enabled: true,
             width: 140,
             height: 32,
             corner_radius: 14,
             popup_seconds: 5,
             player_on_hover: true,
             resting: Items::new([Item::Clock]),
-            expanded: Items::new([Item::Date, Item::Wifi, Item::Bluetooth, Item::NowPlaying, Item::Volume]),
+            expanded: Items::new([
+                Item::Date,
+                Item::Clock,
+                Item::Wifi,
+                Item::Bluetooth,
+                Item::NowPlaying,
+                Item::Volume,
+            ]),
         }
     }
 }

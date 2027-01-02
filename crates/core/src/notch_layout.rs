@@ -76,12 +76,50 @@ pub struct Rect {
 }
 
 impl Rect {
-    const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+    pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self { x, y, width, height }
     }
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
+    }
+}
+
+/// Where things go in the row of one app's volume.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VolumeRow {
+    pub icon: Rect,
+    pub name: Rect,
+    /// The bar itself. It can be grabbed above and below as well.
+    pub slider: Rect,
+    pub number: Rect,
+}
+
+impl VolumeRow {
+    pub fn new(row: &Rect) -> Self {
+        const PICTURE: f32 = 18.0;
+        const NUMBER: f32 = 30.0;
+        let middle = |height: f32| row.y + (row.height - height) / 2.0;
+        let name = row.x + PICTURE + GAP;
+        let slider = name + (row.width * 0.3).round() + GAP;
+        let number = row.x + row.width - NUMBER;
+        Self {
+            icon: Rect::new(row.x, middle(PICTURE), PICTURE, PICTURE),
+            name: Rect::new(name, middle(LINE), slider - GAP - name, LINE),
+            slider: Rect::new(slider, middle(BAR), (number - GAP - slider).max(1.0), BAR),
+            number: Rect::new(number, middle(LINE), NUMBER, LINE),
+        }
+    }
+
+    /// What grabbing the slider here means, or `None` if this is next to it.
+    pub fn grab(&self, x: f32) -> Option<f32> {
+        let near = x >= self.slider.x - GAP / 2.0 && x < self.number.x;
+        near.then(|| self.level(x))
+    }
+
+    /// From 0 to 1, also when the mouse went past an end while dragging.
+    pub fn level(&self, x: f32) -> f32 {
+        ((x - self.slider.x) / self.slider.width).clamp(0.0, 1.0)
     }
 }
 
@@ -393,6 +431,18 @@ mod tests {
         let next = layout.parts.last().unwrap().1;
         assert_eq!(layout.part_at(next.x + 1.0, next.y + 1.0), Some(Part::Next));
         assert_eq!(layout.part_at(1.0, 1.0), None);
+    }
+
+    #[test]
+    fn a_volume_can_be_dragged_to_both_ends() {
+        let row = VolumeRow::new(&Rect::new(12.0, 100.0, 296.0, 28.0));
+        let places = [row.icon, row.name, row.slider, row.number];
+        assert!(places.windows(2).all(|pair| pair[0].x + pair[0].width <= pair[1].x));
+        assert!(places.iter().all(|place| place.y >= 100.0 && place.y + place.height <= 128.0));
+        assert_eq!(row.number.x + row.number.width, 308.0);
+        assert_eq!((row.grab(row.slider.x - 1.0), row.grab(row.icon.x)), (Some(0.0), None));
+        assert_eq!(row.level(row.slider.x + row.slider.width / 2.0), 0.5);
+        assert_eq!(row.level(9_000.0), 1.0);
     }
 
     #[test]

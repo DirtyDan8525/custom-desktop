@@ -7,6 +7,7 @@ pub mod installed;
 pub mod instance;
 pub mod location;
 pub mod media;
+pub mod quiet;
 pub mod radios;
 pub mod taskbar;
 pub mod volume;

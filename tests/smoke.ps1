@@ -47,6 +47,15 @@ public static class Ui {
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfoW(int a, int b, out Rect r, int f);
+  public static int FreeBottom() { Rect r; SystemParametersInfoW(48, 0, out r, 0); return r.B; }
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device; public short V1, V2, Size, Extra; public int Fields, X, Y, Turn, Fixed; public short Color, Duplex, YRes, TT, Collate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form; public short Log; public int Bits, Width, Height, Flags, Hz, A, B, C, D, E, F, G, H; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettingsW(ref Mode m, int f);
+  public static int Resolution(int w, int h) { var m = new Mode(); m.Size = (short)Marshal.SizeOf(typeof(Mode)); m.Width = w; m.Height = h; m.Fields = 0x180000; return ChangeDisplaySettingsW(ref m, 0); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4,0,0,0,IntPtr.Zero); }
 }
@@ -54,6 +63,18 @@ public static class Ui {
 [Ui]::SetProcessDPIAware() | Out-Null
 function Dock { [Ui]::FindWindowW("CustomDesktop.Dock", "Dock") }
 function Dock-Rect { $r = New-Object Ui+Rect; [Ui]::GetWindowRect((Dock), [ref]$r) | Out-Null; $r }
+function Notch { [Ui]::FindWindowW("CustomDesktop.Notch", "Notch") }
+function Notch-Rect { $r = New-Object Ui+Rect; [Ui]::GetWindowRect((Notch), [ref]$r) | Out-Null; $r }
+function Notch-High { $r = Notch-Rect; $r.B - $r.T }
+function Notch-InPlace { $r = Notch-Rect; $b = [Ui]::GetSystemMetrics(0); $r.T -eq 0 -and $r.R -gt $r.L -and [Math]::Abs($r.L + $r.R - $b) -le 2 }
+function Notch-Shot([string]$Name) {
+    try {
+        $w = [Ui]::GetSystemMetrics(0); $image = New-Object Drawing.Bitmap 400, 260
+        [Drawing.Graphics]::FromImage($image).CopyFromScreen([int]($w / 2) - 200, 0, 0, 0, $image.Size)
+        $m = New-Object IO.MemoryStream; $image.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
+    } catch { Write-Host "no screenshot: $_" }
+}
 function Screenshot([string]$Name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -78,6 +99,67 @@ Start-Sleep 1
 Wait-Until "clicking again brings it back" { -not [Ui]::IsIconic((Test-Window)) }
 Start-Sleep 1
 Screenshot "dock-hover"
+# The notch.
+$wide = [Ui]::GetSystemMetrics(0); $tall = [Ui]::GetSystemMetrics(1); $middle = [int]($wide / 2)
+Wait-Until "the notch is at the top, in the middle" { [Ui]::IsWindowVisible((Notch)) -and (Notch-InPlace) }
+$rest = Notch-High
+Write-Host "notch is $rest high"
+Notch-Shot "notch-rest"
+$front = [Ui]::GetForegroundWindow()
+[Ui]::SetCursorPos($middle, 10) | Out-Null
+Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
+Start-Sleep 1
+Notch-Shot "notch-open"
+[Ui]::SetCursorPos(200, 400) | Out-Null
+Wait-Until "it closes when the mouse leaves" { (Notch-High) -eq $rest }
+[Ui]::Click($middle, 10); [Ui]::SetCursorPos(200, 400) | Out-Null
+Start-Sleep 2
+if ((Notch-High) -le $rest) { throw "a click did not keep the notch open" }
+if ([Ui]::GetForegroundWindow() -ne $front) { throw "the notch took the keyboard focus" }
+[Ui]::Click(600, 500)
+Wait-Until "a click somewhere else closes it" { (Notch-High) -eq $rest }
+
+# Glass that Windows cannot blur on this machine.
+Write-Host "glass: $((Select-String "$data/desktop.log" -Pattern 'glass: .*').Matches.Value -join ' | ')"
+if (-not (Log-Has desktop "glass: simple")) { throw "blur was not switched off on a machine without a graphics card" }
+Set-Content "$data/settings.toml" "[look]`nglass = 'blur'"
+Wait-Until "blur can be forced" { Log-Has desktop "glass: blur" }
+Start-Sleep 1
+Notch-Shot "notch-forced-blur"
+Set-Content "$data/settings.toml" "[notch]`nenabled = false"
+Wait-Until "the notch goes away when it is off" { (Notch) -eq [IntPtr]::Zero }
+Set-Content "$data/settings.toml" "[notch]`nwidth = 260`nheight = 40"
+Wait-Until "it comes back in another size" { $r = Notch-Rect; ($r.R - $r.L) -ge 260 -and ($r.B - $r.T) -ge 40 }
+Set-Content "$data/settings.toml" ""
+
+# A player that only says what is on. Nothing makes a sound.
+Wait-Until "the notch rests again" { (Notch-High) -eq $rest }
+cargo build -q --release --locked -p cd-win --example player
+$player = Start-Process "$Bin/examples/player.exe" -PassThru -NoNewWindow
+if (Log-Has desktop "do not disturb is on") { Write-Host "do not disturb is on, so no song pops up"; Start-Sleep 3 } else {
+    Wait-Until "a new song pops up" { (Notch-High) -gt $rest }
+    Start-Sleep -Milliseconds 700
+    Notch-Shot "notch-song"
+    Wait-Until "and fades back" { (Notch-High) -eq $rest }
+}
+[Ui]::SetCursorPos($middle, 10) | Out-Null
+Wait-Until "resting on it opens the small player" { (Notch-High) -gt $rest * 2 }
+Start-Sleep 1
+Notch-Shot "notch-player"
+[Ui]::SetCursorPos(200, 400) | Out-Null
+Stop-Process -Id $player.Id -Force
+
+# A game, and a screen that changes.
+$game = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',"Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.FormBorderStyle = 'None'; `$f.StartPosition = 'Manual'; `$f.Location = '0,0'; `$f.Size = '$wide,$tall'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
+Wait-Until "dock and notch hide for a fullscreen window" { -not [Ui]::IsWindowVisible((Notch)) -and -not [Ui]::IsWindowVisible((Dock)) }
+Stop-Process -Id $game.Id -Force
+Wait-Until "and come back after it" { [Ui]::IsWindowVisible((Notch)) -and [Ui]::IsWindowVisible((Dock)) -and (Notch-InPlace) }
+if ($wide -ne 1280 -and [Ui]::Resolution(1280, 720) -eq 0) {
+    Wait-Until "both follow another screen size" { $d = Dock-Rect; [Ui]::GetSystemMetrics(0) -eq 1280 -and (Notch-InPlace) -and [Math]::Abs($d.L + $d.R - 1280) -le 2 -and $d.B -le 720 }
+    [Ui]::Resolution($wide, $tall) | Out-Null
+    Wait-Until "and back" { $d = Dock-Rect; [Ui]::GetSystemMetrics(0) -eq $wide -and (Notch-InPlace) -and $d.T -ge $r.T - 2 }
+} else { Write-Host "the screen size cannot be changed here" }
+
 Stop-Process -Id $form.Id -Force
 Wait-Until "the dock shrinks when it closes" { $n = Dock-Rect; ($n.R - $n.L) -lt ($r.R - $r.L) }
 
@@ -90,9 +172,14 @@ Start-Sleep 2
 
 $now = Desktop
 $now.Refresh(); $cpu = $now.TotalProcessorTime.TotalMilliseconds
-Start-Sleep 5
+Start-Sleep 20
 $now.Refresh()
-Write-Host ("idle: app {0:n1} MB, guard {1:n1} MB private, {2:n0} ms CPU in 5 s" -f ($now.PrivateMemorySize64 / 1MB), ((Guard).PrivateMemorySize64 / 1MB), ($now.TotalProcessorTime.TotalMilliseconds - $cpu))
+Write-Host ("idle: app {0:n1} MB, guard {1:n1} MB private, {2:n0} ms CPU in 20 s" -f ($now.PrivateMemorySize64 / 1MB), ((Guard).PrivateMemorySize64 / 1MB), ($now.TotalProcessorTime.TotalMilliseconds - $cpu))
 
+Start-Sleep 40
+Write-Host "--- desktop.log"; Get-Content "$data/desktop.log" | Select-Object -Last 45
+if (-not (Log-Has desktop "of processor time")) { throw "no report after a minute" }
+$with = [Ui]::FreeBottom()
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "quit closes the app and the guard" { -not (Desktop) -and -not (Guard) }
+Wait-Until "no space stays reserved" { [Ui]::FreeBottom() -gt $with }

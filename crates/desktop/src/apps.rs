@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use cd_core::dock::{AppId, Pin, Window};
 use cd_core::tint;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, SIZE, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW,
     HBITMAP, ReleaseDC,
@@ -28,6 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
+
+use crate::monitor;
 
 const APPS_FOLDER: &str = "shell:AppsFolder\\";
 
@@ -55,10 +56,7 @@ fn belongs_in_dock(window: HWND) -> bool {
                 return false;
             }
         }
-        // Store apps that are suspended, and windows on other virtual desktops, are "cloaked".
-        let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
-        cloaked == 0
+        !monitor::cloaked(window)
     }
 }
 
