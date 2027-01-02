@@ -322,6 +322,8 @@ export component Chips inherits Rectangle {
         accessible-checked: chip.on;
         accessible-action-default => { root.toggled(i); }
 
+        // Hides what it is dragged over.
+        Rectangle { border-radius: 8px; background: dragging ? Theme.solid : transparent; }
         face := Rectangle {
             border-radius: 8px;
             background: chip.on ? Theme.accent.transparentize(touch.has-hover ? 0.7 : 0.8) : touch.has-hover ? Theme.hover : transparent;
