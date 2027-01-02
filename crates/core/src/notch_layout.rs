@@ -184,13 +184,18 @@ pub fn solve(view: &View<'_>, style: &NotchStyle, facts: &Facts) -> Layout {
     if let Some(layout) = layout {
         return Layout { zoom, ..layout };
     }
-    let zoom = (RESTING * wanted).min(style.height as f32 / (LINE + 2.0));
+    let zoom = resting_zoom(style);
     let small = Facts { screen: (width / zoom, height / zoom), ..*facts };
     let pixels = |size: u32| size as f32 / zoom;
     let layout = resting(style, (pixels(style.width), pixels(style.height)), &small);
     // The corners are a fixed size here, like the height.
     let radius = pixels(style.corner_radius).min(layout.height).min(layout.width / 2.0);
     Layout { zoom, radius, ..layout }
+}
+
+/// How many pixels one unit is at 100% scale while the notch rests.
+pub fn resting_zoom(style: &NotchStyle) -> f32 {
+    (RESTING * style.scale as f32 / 100.0).min(style.height as f32 / (LINE + 2.0))
 }
 
 /// Everything in one row, centered. What does not fit on the screen is left out.
