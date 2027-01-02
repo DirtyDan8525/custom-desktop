@@ -65,7 +65,7 @@ impl Volumes {
             let devices: IMMDeviceEnumerator =
                 unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
             let news = jobs.clone();
-            let events: IMMNotificationClient = DeviceEvents(Box::new(move || news.send(Job::Device))).into();
+            let events = when_speakers_change(move || news.send(Job::Device));
             unsafe { devices.RegisterEndpointNotificationCallback(&events) }?;
 
             let mut speakers = Speakers::open(&devices, &jobs);
@@ -235,7 +235,11 @@ fn set(sounds: &[Sound], app: &App, change: impl Fn(&ISimpleAudioVolume) -> Resu
 // from inside a call. So they only pass the news on to our thread.
 
 /// Calls back when other speakers become the default.
-pub(crate) struct DeviceEvents(pub Box<dyn Fn() + Send + Sync>);
+pub(crate) fn when_speakers_change(call: impl Fn() + Send + Sync + 'static) -> IMMNotificationClient {
+    DeviceEvents(Box::new(call)).into()
+}
+
+struct DeviceEvents(Box<dyn Fn() + Send + Sync>);
 implement_decl! { impl DeviceEvents as DeviceEvents_Impl: [IMMNotificationClient] }
 
 impl IMMNotificationClient_Impl for DeviceEvents_Impl {

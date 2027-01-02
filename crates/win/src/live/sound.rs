@@ -12,13 +12,13 @@ use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
 use windows::Win32::Media::Audio::{
     AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE, AUDCLNT_SHAREMODE_SHARED,
     AUDCLNT_STREAMFLAGS_LOOPBACK, IAudioCaptureClient, IAudioClient, IMMDevice, IMMDeviceEnumerator,
-    IMMNotificationClient, MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eMultimedia, eRender,
+    MMDeviceEnumerator, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::core::Result;
 
 use super::Changed;
-use crate::volume::DeviceEvents;
+use crate::volume::when_speakers_change;
 use crate::worker::{Inbox, Worker};
 
 /// How often to ask whether something plays.
@@ -34,7 +34,7 @@ pub fn start(changed: Changed) -> std::io::Result<Worker<()>> {
     Worker::start("sound", move |jobs, inbox| {
         let devices: IMMDeviceEnumerator =
             unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
-        let events: IMMNotificationClient = DeviceEvents(Box::new(move || jobs.send(()))).into();
+        let events = when_speakers_change(move || jobs.send(()));
         unsafe { devices.RegisterEndpointNotificationCallback(&events) }?;
         changed(Update::Sound(vec![0.0; BARS]));
         watch(&devices, &inbox, &changed);
