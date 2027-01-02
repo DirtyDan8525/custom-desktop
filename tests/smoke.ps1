@@ -12,7 +12,16 @@ function Wait-Until([string]$What, [scriptblock]$Check) {
         Start-Sleep -Milliseconds 250
     }
     Get-ChildItem $data -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_ }
+    if (Get-Command Screenshot -ErrorAction SilentlyContinue) { Show-Windows; Screenshot "failed" }
     throw "timed out: $What"
+}
+function Show-Windows {
+    $r = Dock-Rect
+    Write-Host "dock at $($r.L),$($r.T) to $($r.R),$($r.B), visible: $([Ui]::IsWindowVisible((Dock)))"
+    Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object {
+        $r = New-Object Ui+Rect; [Ui]::GetWindowRect($_.MainWindowHandle, [ref]$r) | Out-Null
+        Write-Host "window of $($_.Name) at $($r.L),$($r.T) to $($r.R),$($r.B), minimized: $([Ui]::IsIconic($_.MainWindowHandle))"
+    }
 }
 function Desktop { Get-Process custom-desktop -ErrorAction SilentlyContinue }
 function Guard { Get-Process custom-desktop-guard -ErrorAction SilentlyContinue }
@@ -82,6 +91,11 @@ function Screenshot([string]$Name) {
     try { [Drawing.Graphics]::FromImage($image).CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); New-Item -ItemType Directory -Force shots | Out-Null; $image.Save("$PWD/shots/$Name.png"); $d = Dock-Rect; $c = $image.Clone([Drawing.Rectangle]::FromLTRB([Math]::Max(0, $d.L - 60), [Math]::Max(0, $d.T - 40), [Math]::Min($b.Width, $d.R + 60), $b.Height), $image.PixelFormat); $m = New-Object IO.MemoryStream; $c.Save($m, [Drawing.Imaging.ImageFormat]::Png); Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))" } catch { Write-Host "no screenshot: $_" }
 }
 Wait-Until "the dock window exists" { (Dock) -ne [IntPtr]::Zero }
+# Windows that are already there may lie where the dock goes.
+Show-Windows
+Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Name -notin "explorer", "custom-desktop" } | ForEach-Object { [Ui]::ShowWindow($_.MainWindowHandle, 6) | Out-Null }
+Wait-Until "the dock is there when nothing is in its way" { [Ui]::IsWindowVisible((Dock)) }
+Start-Sleep 1
 $before = Dock-Rect
 $form = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',"Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Dock test window'; `$f.StartPosition = 'Manual'; `$f.Location = '80,80'; [Windows.Forms.Application]::Run(`$f)"
 function Test-Window { [Ui]::FindWindowW([NullString]::Value, "Dock test window") }
