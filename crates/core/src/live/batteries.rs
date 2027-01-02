@@ -26,6 +26,18 @@ pub fn values(batteries: &[Battery]) -> Value {
     Value::map([("devices", Value::List(devices.collect()))])
 }
 
+/// The battery of the PC itself, from the numbers Windows gives for it. `None` without one.
+pub fn built_in(flags: u8, percent: u8) -> Option<Battery> {
+    const CHARGING: u8 = 8;
+    const NO_BATTERY: u8 = 128;
+    const UNKNOWN: u8 = 255;
+    if flags & NO_BATTERY != 0 || percent == UNKNOWN {
+        return None;
+    }
+    let charging = flags & CHARGING != 0;
+    Some(Battery { name: "This PC".into(), kind: "laptop", percent: percent.min(100), charging })
+}
+
 /// One of the several entries that Windows keeps for each Bluetooth device.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
@@ -140,6 +152,16 @@ mod tests {
             short,
             [("Buds", "headphones", 5), ("Travel Mouse", "mouse", 35), ("WH-1000", "headphones", 70)]
         );
+    }
+
+    #[test]
+    fn the_battery_of_the_pc() {
+        let battery = |flags, percent| built_in(flags, percent).map(|b| (b.percent, b.charging));
+        assert_eq!(battery(0, 60), Some((60, false)));
+        assert_eq!(battery(8 | 1, 80), Some((80, true)));
+        assert_eq!(battery(128, 255), None);
+        assert_eq!(battery(255, 255), None);
+        assert_eq!(battery(0, 255), None);
     }
 
     #[test]

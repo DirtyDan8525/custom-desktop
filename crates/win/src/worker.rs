@@ -1,7 +1,8 @@
 //! A background thread that sleeps until there is something to do, so slow Windows calls never
 //! hold up the drawing.
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 
@@ -28,7 +29,20 @@ impl<T> Inbox<T> {
     /// Sleeps until there is a job, then returns everything that is waiting, so a burst of events
     /// is handled once. `None` means stop.
     pub fn wait(&self) -> Option<Vec<T>> {
-        let mut jobs = vec![self.0.recv().ok()??];
+        self.and_the_rest(self.0.recv().ok()??)
+    }
+
+    /// The same, but gives up after a while with an empty list.
+    pub fn wait_for(&self, time: Duration) -> Option<Vec<T>> {
+        match self.0.recv_timeout(time) {
+            Ok(job) => self.and_the_rest(job?),
+            Err(RecvTimeoutError::Timeout) => Some(vec![]),
+            Err(RecvTimeoutError::Disconnected) => None,
+        }
+    }
+
+    fn and_the_rest(&self, first: T) -> Option<Vec<T>> {
+        let mut jobs = vec![first];
         while let Ok(job) = self.0.try_recv() {
             jobs.push(job?);
         }
@@ -72,7 +86,6 @@ impl<T> Drop for Worker<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn handles_jobs_in_order_and_stops() {
@@ -90,5 +103,17 @@ mod tests {
         assert_eq!((next(), next()), (Ok(1), Ok(2)));
         drop(worker);
         assert!(next().is_err());
+    }
+
+    #[test]
+    fn can_wait_for_a_while() {
+        let (sender, receiver) = channel();
+        let inbox = Inbox(receiver);
+        assert_eq!(inbox.wait_for(Duration::from_millis(1)), Some(vec![]));
+        sender.send(Some(1)).unwrap();
+        sender.send(Some(2)).unwrap();
+        assert_eq!(inbox.wait_for(Duration::from_secs(5)), Some(vec![1, 2]));
+        sender.send(None).unwrap();
+        assert_eq!(inbox.wait_for(Duration::from_secs(5)), None);
     }
 }

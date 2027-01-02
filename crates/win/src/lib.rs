@@ -5,6 +5,7 @@ pub mod autostart;
 pub mod http;
 pub mod installed;
 pub mod instance;
+pub mod live;
 pub mod location;
 pub mod media;
 pub mod quiet;
