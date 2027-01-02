@@ -49,7 +49,7 @@ function Wait-Until([string]$What, [scriptblock]$Check, [int]$Seconds = 20) {
     throw "timed out: $What"
 }
 function Show-Log { Write-Host "--- desktop.log"; Get-Content "$data/desktop.log" -ErrorAction SilentlyContinue | Select-Object -Last 60 }
-function Log-Has([string]$Text) { (Test-Path "$data/desktop.log") -and (Select-String "$data/desktop.log" -SimpleMatch $Text -Quiet) }
+function Log-Has([string]$Text) { (Test-Path "$data/desktop.log") -and (Select-String -Path "$data/desktop.log" -Pattern $Text -SimpleMatch -Quiet) }
 # Jpeg, because a whole screen as png is too much for the log.
 function Shot([string]$Name, $Place = $null) {
     try {
@@ -181,7 +181,7 @@ Type-Keys "{DOWN}{ENTER}"
 Wait-Until "a place is chosen" { Log-Has "a place for the weather was chosen" }
 Wait-Until "the weather arrives" { Test-Path "$data/weather.json" } 40
 if ((Get-Content "$data/widget-secrets.bin" -Raw) -match "Chicago") { throw "the place can be read" }
-if (Select-String "$data/*.log", "$data/settings.toml" -Pattern "Chicago" -Quiet) { throw "the place is in a log or the settings" }
+if (Select-String -Path "$data/*.log", "$data/settings.toml" -Pattern "Chicago" -Quiet) { throw "the place is in a log or the settings" }
 Start-Sleep 2
 Shot "widgets-first"
 
