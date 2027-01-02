@@ -69,7 +69,7 @@ pub struct Dock {
 }
 
 /// Goes up when a default changes that is already saved in everybody's file.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -96,8 +96,8 @@ impl Default for Dock {
         Self {
             enabled: true,
             gap: 12,
-            icon_size: 44,
-            corner_radius: 22,
+            icon_size: 36,
+            corner_radius: 18,
             auto_hide: true,
             reserve_space: false,
             pinned: Vec::new(),
@@ -135,15 +135,21 @@ impl Settings {
         let mut settings: Self = toml::from_str(text).map_err(|error| error.to_string())?;
         // The first version wrote every default into the file. A file without the pins was typed
         // by somebody, who meant it.
-        let outdated = settings.version < 1 && settings.dock.pins_imported;
+        let outdated = settings.version < VERSION && settings.dock.pins_imported;
         if outdated {
             let (dock, new) = (&mut settings.dock, Dock::default());
-            dock.reserve_space = false;
-            if dock.icon_size == 32 {
+            let (icon_size, corner_radius) = if settings.version < 1 { (32, 16) } else { (44, 22) };
+            if settings.version < 1 {
+                dock.reserve_space = false;
+            }
+            if dock.icon_size == icon_size {
                 dock.icon_size = new.icon_size;
             }
-            if dock.corner_radius == 16 {
+            if dock.corner_radius == corner_radius {
                 dock.corner_radius = new.corner_radius;
+            }
+            if settings.notch.width == 140 {
+                settings.notch.width = NotchStyle::default().width;
             }
         }
         settings.version = VERSION.max(settings.version);
@@ -233,6 +239,19 @@ mod tests {
         settings.dock.icon_size = 32;
         settings.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), settings);
+    }
+
+    #[test]
+    fn sizes_from_before_the_notch_grew_are_replaced() {
+        let old = "version = 1\n[dock]\nicon_size = 44\ncorner_radius = 22\nreserve_space = true\n\
+            pins_imported = true\n[notch]\nwidth = 140\n";
+        let new = Settings::parse(old).unwrap();
+        assert_eq!((new.dock.icon_size, new.dock.corner_radius, new.notch.width), (36, 18, 200));
+        assert!(new.dock.reserve_space);
+        let own = old.replace("44", "40").replace("140", "180").replace("= 22", "= 9");
+        let kept = Settings::parse(&own).unwrap();
+        assert_eq!((kept.dock.icon_size, kept.dock.corner_radius, kept.notch.width), (40, 9, 180));
+        assert_eq!(Settings::parse(&old.replace("version = 1", "version = 2")).unwrap().dock.icon_size, 44);
     }
 
     #[test]

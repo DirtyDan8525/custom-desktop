@@ -35,14 +35,14 @@ use windows::core::{PCWSTR, Result, w};
 
 use crate::apps::Picture;
 use crate::notch_view::{Data, FLOW, NotchView};
-use crate::{app, clock, cover, fullscreen, monitor, report};
+use crate::{app, clock, cover, fullscreen, monitor, report, sample};
 
 const CLASS: PCWSTR = w!("CustomDesktop.Notch");
 /// A background thread left something in `NEWS`.
 const HAS_NEWS: u32 = WM_APP + 20;
 const TIMER: usize = 1;
 /// Covers are kept this big, enough for the player on a screen at 300%.
-const COVER_PIXELS: u32 = 144;
+const COVER_PIXELS: u32 = 192;
 
 /// What background threads found out, until the window picks it up. Only the latest counts.
 #[derive(Default)]
@@ -73,7 +73,7 @@ struct Window {
     /// The real size of the window, which is bigger than the notch while that shrinks.
     size: (i32, i32),
     settle_at: Option<Instant>,
-    /// From the top middle of the notch, in pixels at 100% scale.
+    /// From the top middle of the window, in real pixels.
     mouse: Option<(f32, f32)>,
     pressed: Option<Part>,
     dragging: Option<App>,
@@ -143,11 +143,16 @@ pub fn open(module: HINSTANCE, style: &NotchStyle) -> Result<()> {
         pressed: None,
         dragging: None,
         listening: false,
-        media: watch_media(target),
+        media: if sample::is_on() { None } else { watch_media(target) },
         radios: None,
         volumes: None,
         _quiet: quiet.inspect_err(|_| log::info!("Windows does not tell about do not disturb")).ok(),
     };
+    if sample::is_on() {
+        sample::fill(&mut notch.data);
+        let song = notch.data.playing.as_ref().map(|playing| playing.song.clone());
+        notch.notch.now_playing(Instant::now(), song, true);
+    }
     notch.data.read_clock();
     notch.watch_what_is_needed();
     notch.notch.set_fullscreen(Instant::now(), fullscreen::is_on());
@@ -237,6 +242,9 @@ fn clickable(part: Part, open: bool) -> Option<f32> {
 
 impl Window {
     fn watch_what_is_needed(&mut self) {
+        if sample::is_on() {
+            return;
+        }
         let target = self.window.0 as isize;
         let needs = |item| self.style.resting.contains(item) || self.style.expanded.contains(item);
         let (radios, volumes) = (needs(Item::Wifi) || needs(Item::Bluetooth), needs(Item::Volume));
@@ -269,12 +277,12 @@ impl Window {
     fn update(&mut self) {
         let now = Instant::now();
         let Some(drawing) = &mut self.view else { return };
-        let (scale, whole) = (self.screen.scale, self.screen.whole);
-        let room = ((whole.right - whole.left) as f32 / scale, (whole.bottom - whole.top) as f32 / scale);
+        let (pixel, whole) = (self.screen.scale, self.screen.whole);
+        let room = ((whole.right - whole.left) as f32 / pixel, (whole.bottom - whole.top) as f32 / pixel);
         let view = self.notch.view();
         let (shown, open) = (view != View::Hidden, view == View::Expanded);
         self.layout = solve(&view, &self.style, &drawing.facts(&self.data, &view, room));
-        match drawing.show(&view, &self.layout, &self.data, scale) {
+        match drawing.show(&view, &self.layout, &self.data, pixel) {
             Ok(size) if shown => {
                 // Room for the old and the new shape until the glass has stopped moving.
                 let fits = (size.0.max(self.size.0), size.1.max(self.size.1));
@@ -306,9 +314,19 @@ impl Window {
         let _ = unsafe { SetWindowPos(self.window, top, x, y, size.0, size.1, SWP_NOACTIVATE) };
     }
 
-    fn part(&self) -> Option<(Part, Rect)> {
+    /// Real pixels for one unit of the layout.
+    fn scale(&self) -> f32 {
+        self.screen.scale * self.layout.zoom
+    }
+
+    /// Where the mouse is in the layout.
+    fn pointer(&self) -> Option<(f32, f32)> {
         let (x, y) = self.mouse?;
-        let x = x + self.layout.width / 2.0;
+        Some((x / self.scale() + self.layout.width / 2.0, y / self.scale()))
+    }
+
+    fn part(&self) -> Option<(Part, Rect)> {
+        let (x, y) = self.pointer()?;
         self.layout.parts.iter().find(|(_, place)| place.contains(x, y)).copied()
     }
 
@@ -336,9 +354,8 @@ impl Window {
         let has_time = self.layout.parts.iter().any(|(part, _)| matches!(part, Part::Clock | Part::Date));
         let minute = has_time.then(|| now + clock::until_next_minute() + Duration::from_millis(20));
         let progress = self.data.playing.as_ref().and_then(|playing| playing.progress);
-        let song = self
-            .progress_bar()
-            .and_then(|bar| progress?.next_step(now, (bar.width * self.screen.scale) as u32));
+        let song =
+            self.progress_bar().and_then(|bar| progress?.next_step(now, (bar.width * self.scale()) as u32));
         let next = [minute, song, self.settle_at, self.notch.next_wake()].into_iter().flatten().min();
         unsafe {
             match next {
@@ -361,7 +378,7 @@ impl Window {
             if let Some(view) = &mut self.view {
                 view.settled();
             }
-            let scale = self.screen.scale;
+            let scale = self.scale();
             let width = ((self.layout.width * scale).round() as i32 + 1) & !1;
             self.resize((width, (self.layout.height * scale).round() as i32));
         }
@@ -412,14 +429,14 @@ impl Window {
     }
 
     fn mouse_moved(&mut self, x: i32, y: i32) {
-        let scale = self.screen.scale;
-        let place = ((x as f32 - self.size.0 as f32 / 2.0) / scale, y as f32 / scale);
+        let scale = self.scale();
+        let place = (x as f32 - self.size.0 as f32 / 2.0, y as f32);
         if self.dragging.is_some() {
             self.mouse = Some(place);
             return self.drag();
         }
         // The window is still bigger than the notch while that shrinks.
-        if place.0.abs() > self.layout.width / 2.0 || place.1 > self.layout.height {
+        if place.0.abs() > self.layout.width * scale / 2.0 || place.1 > self.layout.height * scale {
             return self.mouse_left();
         }
         let entered = self.mouse.replace(place).is_none();
@@ -455,7 +472,7 @@ impl Window {
         let Some((part, place)) = self.part() else { return };
         self.pressed = Some(part);
         let Part::AppVolume(index) = part else { return };
-        let x = self.mouse.unwrap_or_default().0 + self.layout.width / 2.0;
+        let x = self.pointer().unwrap_or_default().0;
         if VolumeRow::new(&place).grab(x).is_some()
             && let Some(volume) = self.data.volumes.get(index)
         {
@@ -469,8 +486,8 @@ impl Window {
         let Some(app) = &self.dragging else { return };
         let Some(index) = self.data.volumes.iter().position(|volume| volume.app == *app) else { return };
         let row = self.layout.parts.iter().find(|(part, _)| *part == Part::AppVolume(index));
-        let (Some((_, place)), Some((x, _))) = (row, self.mouse) else { return };
-        let level = VolumeRow::new(place).level(x + self.layout.width / 2.0);
+        let (Some((_, place)), Some((x, _))) = (row, self.pointer()) else { return };
+        let level = VolumeRow::new(place).level(x);
         if let Some(volumes) = &self.volumes {
             volumes.set_level(app, level);
         }
