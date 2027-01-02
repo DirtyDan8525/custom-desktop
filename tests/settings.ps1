@@ -46,7 +46,7 @@ Start-Sleep 2
 Shot "settings-mistake"
 Set-Content $file ""
 
-foreach ($page in "notch", "glass") {
+foreach ($page in "notch", "glass", "start") {
     Running | Stop-Process -Force
     Wait-Until "it closes" { (Window) -eq [IntPtr]::Zero }
     Start-Process $App -ArgumentList $page

@@ -91,6 +91,8 @@ impl Frame {
         let widest = (screen.width - margin * 2).max(0);
         // The dock always fits, even when it is wider than it should be.
         let width = px(WIDTH).min(widest).max(dock.width);
+        // Both odd or both even, or the icons of the dock would sit between two pixels.
+        let width = width - (width - dock.width) % 2;
         let middle = dock.x + (dock.width - width) / 2;
         // Near a side of the screen it moves over, as far as the dock allows.
         let most = (screen.right() - margin - width).max(dock.right() - width);

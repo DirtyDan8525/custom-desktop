@@ -220,6 +220,7 @@ component NavItem inherits Rectangle {
                 if root.index == 0: Rectangle { y: 8px; width: 10px; height: 3px; border-radius: 1.5px; background: Theme.text; }
                 if root.index == 1: Rectangle { y: -2px; width: 8px; height: 6px; border-radius: 2px; background: Theme.text; }
                 if root.index == 2: Rectangle { background: @linear-gradient(115deg, Theme.text 0%, Theme.text 48%, transparent 50%, transparent 100%); opacity: 0.75; }
+                if root.index == 3: Rectangle { y: 4px; width: 10px; height: 7px; border-radius: 1.5px; background: Theme.text; }
             }
         }
         Label { text: root.text; font-weight: root.current ? 600 : 400; }
