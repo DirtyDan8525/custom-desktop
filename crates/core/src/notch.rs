@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crate::lists::Page;
 use crate::private::Private;
 
 /// How long things take. The defaults are meant to stay out of the way.
@@ -85,6 +86,8 @@ pub enum View<'a> {
     Player,
     /// The quick settings are open.
     Expanded,
+    /// A list inside the quick settings.
+    List(Page),
     /// Nothing at all, because something is fullscreen.
     Hidden,
 }
@@ -99,6 +102,8 @@ enum Now {
     /// Pinned means it was clicked, so it stays open when the cursor leaves.
     Expanded {
         player: bool,
+        /// The list that is open.
+        page: Option<Page>,
         pinned: bool,
         close_at: Option<Instant>,
     },
@@ -160,6 +165,7 @@ impl Notch {
             Now::Clock => View::Clock,
             Now::Popup { popup, .. } => View::Popup(popup),
             Now::Expanded { player: true, .. } => View::Player,
+            Now::Expanded { page: Some(page), .. } => View::List(*page),
             Now::Expanded { .. } => View::Expanded,
         }
     }
@@ -241,9 +247,33 @@ impl Notch {
             }
             notch.open_at = None;
             match &mut notch.now {
+                // A click between two rows is a miss.
+                Now::Expanded { page: Some(_), .. } => {}
                 Now::Expanded { pinned: true, .. } => notch.show(Now::Clock),
-                Now::Expanded { player: false, pinned, close_at } => (*pinned, *close_at) = (true, None),
-                _ => notch.show(Now::Expanded { player: false, pinned: true, close_at: None }),
+                Now::Expanded { player: false, pinned, close_at, .. } => (*pinned, *close_at) = (true, None),
+                _ => notch.show(Now::Expanded { player: false, page: None, pinned: true, close_at: None }),
+            }
+        })
+    }
+
+    /// Opens one of the lists, which stays open when the cursor leaves.
+    pub fn open_list(&mut self, now: Instant, page: Page) -> bool {
+        self.change(now, |notch| {
+            if matches!(notch.now, Now::Expanded { .. }) && !notch.fullscreen {
+                notch.open_at = None;
+                notch.show(Now::Expanded { player: false, page: Some(page), pinned: true, close_at: None });
+            }
+        })
+    }
+
+    /// From a list to the quick settings, and from there to the clock.
+    pub fn back(&mut self, now: Instant) -> bool {
+        if matches!(self.now, Now::Expanded { page: None, .. }) {
+            return self.dismiss(now);
+        }
+        self.change(now, |notch| {
+            if matches!(notch.now, Now::Expanded { .. }) {
+                notch.show(Now::Expanded { player: false, page: None, pinned: true, close_at: None });
             }
         })
     }
@@ -300,7 +330,7 @@ impl Notch {
         if self.open_at.is_some_and(|at| at <= now) {
             self.open_at = None;
             let player = self.playing && self.rules.player_on_hover;
-            self.show(Now::Expanded { player, pinned: false, close_at: None });
+            self.show(Now::Expanded { player, page: None, pinned: false, close_at: None });
         }
         let over = match &self.now {
             Now::Popup { until, .. } => !self.hovered && *until <= now,
@@ -459,6 +489,7 @@ mod tests {
                 View::Clock => "clock".into(),
                 View::Expanded => "expanded".into(),
                 View::Player => "player".into(),
+                View::List(page) => format!("{page:?}"),
                 View::Hidden => "hidden".into(),
                 View::Popup(Popup::Song(song)) => format!("song {}", song.title.0),
                 View::Popup(Popup::Message { message, count }) => {
@@ -988,5 +1019,23 @@ mod tests {
             wakes += 1;
         }
         assert_eq!(wakes, 4);
+    }
+
+    #[test]
+    fn a_list_opens_inside_and_goes_back_one_step_at_a_time() {
+        let now = Instant::now();
+        let mut notch = Notch::new(Rules::default());
+        assert!(!notch.open_list(now, Page::Wifi), "nothing is open yet");
+        notch.clicked(now);
+        assert!(notch.open_list(now, Page::Wifi) && notch.is_pinned());
+        assert_eq!(notch.view(), View::List(Page::Wifi));
+        assert!(!notch.clicked(now), "a click between two rows");
+        notch.cursor_entered(now);
+        notch.cursor_left(now);
+        assert_eq!(notch.next_wake(), None);
+        assert!(notch.back(now));
+        assert_eq!(notch.view(), View::Expanded);
+        assert!(notch.back(now));
+        assert_eq!(notch.view(), View::Clock);
     }
 }

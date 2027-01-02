@@ -222,6 +222,32 @@ export component Preview inherits Rectangle {
                     commands: "M 1.500 6.200 A 9.200 9.200 0 0 1 14.500 6.200 M 4 9 A 5.700 5.700 0 0 1 12 9";
                 }
                 if item == "bluetooth": Mark { zoom: root.scene.notch-zoom; commands: "M 4.500 5 L 11.500 11 L 8 14 L 8 2 L 11.500 5 L 4.500 11"; }
+                if item == "weather": HorizontalLayout {
+                    spacing: 8px * root.scene.notch-zoom;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 14px * root.scene.notch-zoom;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: @linear-gradient(140deg, #ffd76a 0%, #ff9f2e 100%);
+                        }
+                    }
+                    Words { zoom: root.scene.notch-zoom; font-family: root.scene.font; text: "21°"; font-weight: 400; }
+                }
+                if item == "music": HorizontalLayout {
+                    spacing: 2px * root.scene.notch-zoom;
+                    for high in [6, 12, 8, 10]: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 2px * root.scene.notch-zoom;
+                            height: high * 1px * root.scene.notch-zoom;
+                            border-radius: self.width / 2;
+                            background: #ffffff;
+                        }
+                    }
+                }
+                if item == "battery": Words { zoom: root.scene.notch-zoom; font-family: root.scene.font; text: "80%"; font-weight: 400; }
                 if item == "volume": Mark {
                     zoom: root.scene.notch-zoom;
                     commands: "M 2 6.200 L 4.500 6.200 L 8 3.200 L 8 12.800 L 4.500 9.800 L 2 9.800 Z M 10.700 5.800 A 3.200 3.200 0 0 1 10.700 10.200 M 12.600 3.900 A 5.800 5.800 0 0 1 12.600 12.100";

@@ -4,6 +4,8 @@
 pub mod alarm;
 pub mod alerts;
 pub mod autostart;
+pub mod battery;
+pub mod bluetooth;
 pub mod clipboard;
 pub mod desktop_layer;
 pub mod http;
@@ -16,11 +18,13 @@ pub mod previews;
 pub mod quiet;
 pub mod radios;
 pub mod shelf;
+pub mod speakers;
 pub mod start_key;
 pub mod taskbar;
 pub mod volume;
 pub mod wake;
 pub mod watch;
+pub mod wifi;
 mod worker;
 
 /// The hidden window's class name, which is how `--quit` finds the running app.
