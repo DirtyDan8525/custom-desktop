@@ -19,6 +19,8 @@ Why not the others:
 - **Child.** On 24H2 the see-through parts show the normal Windows wallpaper instead of the moving one. On both, a click on a half covered widget took the focus, clicks did not arrive while Explorer hung, and the widgets were gone after Explorer restarted.
 - **Owned.** On both, the widgets stayed in front of a window that Win+D had brought back. After Explorer restarted, Win+D hid them.
 
+MacDock and lumra (both MIT) also use top-level windows for their widgets. We only compared; no code was copied.
+
 ## What the test covers
 
 - Above the wallpaper, also when the wallpaper program starts later; half see-through colours mix with it

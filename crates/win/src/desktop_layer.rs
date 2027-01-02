@@ -30,6 +30,9 @@ pub const EXTRA_STYLE: WINDOW_EX_STYLE =
 
 const ICONS: PCWSTR = w!("SHELLDLL_DefView");
 
+/// How many windows to look at, at most, when checking the order.
+const FARTHEST: usize = 4096;
+
 #[derive(Default)]
 struct Layer {
     /// From front to back.
@@ -161,25 +164,18 @@ fn place() {
     // Without Explorer there is no desktop to be in front of. They stay where they are.
     let Some(icons) = icons_window() else { return };
     let above = |window| unsafe { GetWindow(window, GW_HWNDPREV) }.ok();
+    // The order can change while we look at it, so this has to end by itself.
+    let in_front = || std::iter::successors(above(icons), |window| above(*window)).take(FARTHEST);
 
-    let mut in_place = 0;
-    let mut next = above(icons);
-    while let Some(window) = next {
-        if widgets.contains(&window) {
-            in_place += 1;
-        } else if unsafe { IsWindowVisible(window) }.as_bool() {
-            break;
-        }
-        next = above(window);
-    }
+    let in_place = in_front()
+        .take_while(|window| widgets.contains(window) || !unsafe { IsWindowVisible(*window) }.as_bool())
+        .filter(|window| widgets.contains(window))
+        .count();
     if in_place == widgets.len() {
         return;
     }
 
-    let mut behind = above(icons);
-    while let Some(window) = behind.filter(|window| widgets.contains(window)) {
-        behind = above(window);
-    }
+    let behind = in_front().find(|window| !widgets.contains(window));
     let mut behind = behind.unwrap_or(HWND_TOP);
     log::debug!("putting {} widgets back on the desktop", widgets.len());
     PLACING.set(true);
