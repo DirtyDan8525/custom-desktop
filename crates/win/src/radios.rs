@@ -28,6 +28,8 @@ pub struct Radios {
     pub wifi: Option<Switch>,
     /// The Wi-Fi network we are connected to.
     pub network: Option<Private>,
+    /// Whether the internet comes through a cable.
+    pub cable: bool,
     /// `None` means this computer has no Bluetooth.
     pub bluetooth: Option<Switch>,
 }
@@ -151,7 +153,7 @@ fn read(found: &[Found]) -> Radios {
     };
     let wifi = state(Kind::Wifi);
     let network = if wifi == Some(Switch::On) { network_name().ok().flatten() } else { None };
-    Radios { wifi, network, bluetooth: state(Kind::Bluetooth) }
+    Radios { wifi, network, cable: has_cable().unwrap_or(false), bluetooth: state(Kind::Bluetooth) }
 }
 
 /// A computer can have two of the same kind, such as a Bluetooth stick next to the built-in one.
@@ -172,6 +174,18 @@ fn network_name() -> Result<Option<Private>> {
         }
     }
     Ok(None)
+}
+
+fn has_cable() -> Result<bool> {
+    const ETHERNET: u32 = 6;
+    for profile in NetworkInformation::GetConnectionProfiles()? {
+        if profile.GetNetworkConnectivityLevel()? != NetworkConnectivityLevel::None
+            && profile.NetworkAdapter().and_then(|adapter| adapter.IanaInterfaceType()) == Ok(ETHERNET)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn set(found: &[Found], kind: Kind, on: bool) -> Result<()> {

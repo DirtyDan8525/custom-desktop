@@ -236,25 +236,43 @@ fn set(sounds: &[Sound], app: &App, change: impl Fn(&ISimpleAudioVolume) -> Resu
 
 /// Calls back when other speakers become the default.
 pub(crate) fn when_speakers_change(call: impl Fn() + Send + Sync + 'static) -> IMMNotificationClient {
-    DeviceEvents(Box::new(call)).into()
+    DeviceEvents { call: Box::new(call), all: false }.into()
 }
 
-struct DeviceEvents(Box<dyn Fn() + Send + Sync>);
+/// Calls back also when speakers come, go or get another name.
+pub(crate) fn when_any_speakers_change(call: impl Fn() + Send + Sync + 'static) -> IMMNotificationClient {
+    DeviceEvents { call: Box::new(call), all: true }.into()
+}
+
+struct DeviceEvents {
+    call: Box<dyn Fn() + Send + Sync>,
+    all: bool,
+}
+
+impl DeviceEvents {
+    fn any(&self) -> Result<()> {
+        if self.all {
+            (self.call)();
+        }
+        Ok(())
+    }
+}
+
 implement_decl! { impl DeviceEvents as DeviceEvents_Impl: [IMMNotificationClient] }
 
 impl IMMNotificationClient_Impl for DeviceEvents_Impl {
     fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
-        Ok(())
+        self.any()
     }
     fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> {
-        Ok(())
+        self.any()
     }
     fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> {
-        Ok(())
+        self.any()
     }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
         if flow == eRender && role == eMultimedia {
-            (self.0)();
+            (self.call)();
         }
         Ok(())
     }

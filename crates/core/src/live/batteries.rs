@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::lists;
 use crate::widget::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,17 +77,70 @@ pub fn bluetooth(entries: &[Entry]) -> Vec<Battery> {
 
 /// All connected devices, in order of name.
 pub fn connected(entries: &[Entry]) -> Vec<Device> {
+    let mut found: Vec<Device> = together(entries)
+        .into_iter()
+        .filter(|known| known.connected)
+        .map(|known| Device {
+            id: known.device,
+            name: known.name,
+            kind: known.kind.unwrap_or("battery"),
+            percent: known.percent,
+        })
+        .collect();
+    found.sort_by_cached_key(|device| device.name.to_lowercase());
+    found
+}
+
+/// Every paired device, connected or not. `can_connect` says which ones Windows lets us connect.
+pub fn paired(entries: &[Entry], can_connect: impl Fn(u128) -> bool) -> Vec<lists::Device> {
+    let mut found: Vec<lists::Device> = Vec::new();
+    for known in together(entries).into_iter().filter(|known| known.has_main) {
+        let device = lists::Device {
+            id: known.device,
+            name: known.name.as_str().into(),
+            kind: known.kind.unwrap_or("bluetooth"),
+            connected: known.connected,
+            percent: known.percent,
+            can_connect: can_connect(known.device),
+        };
+        // Phones and some headsets are there twice, once for each kind of Bluetooth.
+        match found.iter_mut().find(|other| other.name == device.name) {
+            Some(other) => {
+                if device.can_connect && !other.can_connect {
+                    (other.id, other.can_connect) = (device.id, true);
+                }
+                if other.kind == "bluetooth" {
+                    other.kind = device.kind;
+                }
+                other.connected |= device.connected;
+                other.percent = other.percent.or(device.percent);
+            }
+            None => found.push(device),
+        }
+    }
+    found
+}
+
+struct Known {
+    device: u128,
+    has_main: bool,
+    name: String,
+    kind: Option<&'static str>,
+    connected: bool,
+    percent: Option<u8>,
+}
+
+/// One for each device that has a name.
+fn together(entries: &[Entry]) -> Vec<Known> {
     let mut devices: BTreeMap<u128, Vec<&Entry>> = BTreeMap::new();
     for entry in entries {
         devices.entry(entry.device).or_default().push(entry);
     }
-    let device = |(id, mut entries): (u128, Vec<&Entry>)| {
+    let known = |(device, mut entries): (u128, Vec<&Entry>)| {
         entries.sort_by_key(|entry| !entry.main);
         // The main entry knows best. Without one, any entry will do.
         let has_main = entries[0].main;
-        if !entries.iter().any(|entry| entry.connected && entry.main == has_main) {
-            return None;
-        }
+        let connected = entries.iter().any(|entry| entry.connected && entry.main == has_main);
         let percent = entries.iter().find_map(|entry| entry.percent.filter(|percent| *percent <= 100));
         let name = entries.iter().find_map(|entry| entry.name.as_deref())?;
         let name = ["Hands-Free AG", "Hands-Free", "Avrcp Transport"]
@@ -95,12 +149,10 @@ pub fn connected(entries: &[Entry]) -> Vec<Device> {
             .unwrap_or(name)
             .trim();
         let class = entries.iter().find_map(|entry| entry.class.and_then(kind_of_class));
-        let kind = class.or_else(|| kind_of_name(name)).unwrap_or("battery");
-        Some(Device { id, name: name.to_owned(), kind, percent })
+        let kind = class.or_else(|| kind_of_name(name));
+        Some(Known { device, has_main, name: name.to_owned(), kind, connected, percent })
     };
-    let mut found: Vec<Device> = devices.into_iter().filter_map(device).collect();
-    found.sort_by_cached_key(|device| device.name.to_lowercase());
-    found
+    devices.into_iter().filter_map(known).collect()
 }
 
 fn kind_of_class(class: u32) -> Option<&'static str> {
@@ -174,6 +226,21 @@ mod tests {
         );
         let all: Vec<_> = connected(&entries).iter().map(|device| (device.id, device.percent)).collect();
         assert_eq!(all, [(6, Some(5)), (5, None), (2, Some(35)), (1, Some(70)), (4, None)]);
+    }
+
+    #[test]
+    fn every_paired_device_is_listed_once() {
+        let entries = [
+            entry(1, false, "Buds Hands-Free AG", false, Some(70)),
+            entry(1, true, "Buds", false, None),
+            entry(2, true, "Galaxy", false, None),
+            entry(3, true, "Galaxy", true, None),
+            entry(4, false, "Only a service", true, None),
+        ];
+        let found = paired(&entries, |device| device == 1);
+        let short: Vec<_> =
+            found.iter().map(|d| (d.name.0.as_str(), d.kind, d.connected, d.can_connect)).collect();
+        assert_eq!(short, [("Buds", "headphones", false, true), ("Galaxy", "phone", true, false)]);
     }
 
     #[test]

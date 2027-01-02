@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use cd_core::{logfile, paths::Paths, tint};
-use rows::{COLORS, NOTCH_ITEMS, PAGES};
+use rows::{COLORS, NOTCH_ITEMS, PAGES, offered};
 use slint::{ComponentHandle, Timer, TimerMode};
 use store::Store;
 use view::View;
@@ -198,7 +198,7 @@ fn connect(window: &SettingsWindow, state: &Shared) {
 
     let set_items = |state: &mut State, key: &str, names: Vec<&str>| {
         state.store.separate();
-        state.store.set_items(key, &names, &NOTCH_ITEMS.map(|(name, _)| name));
+        state.store.set_items(key, &names, &offered(key).iter().map(|(name, _)| *name).collect::<Vec<_>>());
     };
     let move_monitor = |state: &mut State, key: &str, index: i32, place: i32| {
         let (index, place) = (index as usize, place.max(0) as usize);

@@ -8,7 +8,7 @@ use cd_core::settings::Settings;
 use cd_core::{dock, tint};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
-use crate::rows::{COLORS, Kind as RowKind, NOTCH_ITEMS, PAGES, Page, Row};
+use crate::rows::{COLORS, Kind as RowKind, PAGES, Page, Row, offered};
 use crate::store::{Store, lookup};
 use crate::{
     Actions, Chip, Group, Kind, PageView, RowView, Scene, SettingsWindow, Swatch, platform, preview,
@@ -109,7 +109,7 @@ impl View {
                 let on = items(settings, key);
                 new.chips_on = on.len() as i32;
                 let mut rest = on.len();
-                for (index, (name, _)) in NOTCH_ITEMS.iter().enumerate() {
+                for (index, (name, _)) in offered(key).iter().enumerate() {
                     let place = on.iter().position(|known| known == name);
                     let Some(chip) = shown.chips.row_data(index) else { continue };
                     let at = place.unwrap_or_else(|| {
@@ -190,7 +190,10 @@ impl View {
             let [red, green, blue, alpha] = preview::glass(look, self.wallpaper, darker);
             slint::Color::from_argb_u8(alpha, red, green, blue)
         };
-        let names = items(settings, "notch.resting").into_iter().map(Into::into);
+        let shown = items(settings, "notch.resting");
+        let music = shown.contains(&"music");
+        // The preview pretends that something plays.
+        let names = shown.into_iter().filter(|name| !(music && *name == "battery")).map(Into::into);
         let font = self.font_index(&look.font);
         Scene {
             font: if font == 0 {
@@ -222,7 +225,7 @@ fn build(page: &'static Page, rows: &mut Vec<Shown>, fonts: &Rc<VecModel<SharedS
         let model = Rc::new(VecModel::<RowView>::default());
         for (place, row) in group.iter().enumerate() {
             let names =
-                NOTCH_ITEMS.iter().map(|(_, name)| Chip { name: (*name).into(), ..Default::default() });
+                offered(row.key).iter().map(|(_, name)| Chip { name: (*name).into(), ..Default::default() });
             let chips = Rc::new(names.collect::<VecModel<_>>());
             if matches!(row.kind, RowKind::Monitors) {
                 chips.clear();
@@ -305,7 +308,7 @@ pub fn items(settings: &Settings, key: &str) -> Vec<&'static str> {
     let list = lookup(settings, key);
     let entries = list.as_ref().and_then(|list| list.as_array()).into_iter().flatten();
     let name =
-        |entry: &toml::Value| NOTCH_ITEMS.iter().map(|(name, _)| *name).find(|n| Some(*n) == entry.as_str());
+        |entry: &toml::Value| offered(key).iter().map(|(name, _)| *name).find(|n| Some(*n) == entry.as_str());
     entries.filter_map(name).collect()
 }
 

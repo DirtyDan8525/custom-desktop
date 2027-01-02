@@ -6,30 +6,38 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use cd_core::lists::{Action, CABLE_SETTINGS, Page, Speaker};
+use cd_core::live::batteries::Battery;
 use cd_core::notch::{Notch, View};
-use cd_core::notch_layout::{Layout, Part, Rect, VolumeRow, solve};
+use cd_core::notch_layout::{Hit, Layout, Part, Rect, Tile, VolumeRow, solve};
 use cd_core::notch_style::{Item, NotchStyle};
 use cd_core::{monitors, screen};
+use cd_win::battery::BatteryWatch;
+use cd_win::bluetooth::{Bluetooth, Devices};
 use cd_win::media::{Button, Media, Playing};
 use cd_win::quiet::Quiet;
 use cd_win::radios::{Kind, RadioWatch, Radios, Switch};
+use cd_win::speakers::Speakers;
 use cd_win::volume::{App, AppVolume, Volumes};
+use cd_win::wifi::{Around, Wifi};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_DOWN,
+    VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT, RIDEV_INPUTSINK,
     RIDEV_REMOVE, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect, HWND_TOPMOST, IDC_ARROW,
-    KillTimer, LoadCursorW, MA_NOACTIVATE, PBT_APMRESUMEAUTOMATIC, PostMessageW, RI_MOUSE_LEFT_BUTTON_DOWN,
-    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow, WM_APP,
-    WM_CAPTURECHANGED, WM_DPICHANGED, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetForegroundWindow, GetWindowRect,
+    HWND_TOPMOST, IDC_ARROW, KillTimer, LoadCursorW, MA_NOACTIVATE, PBT_APMRESUMEAUTOMATIC, PostMessageW,
+    RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+    WM_CAPTURECHANGED, WM_DPICHANGED, WM_INPUT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result, w};
 
@@ -44,6 +52,10 @@ const TIMER: usize = 1;
 /// Covers are kept this big, enough for the player on a screen at 300%.
 const COVER_PIXELS: u32 = 192;
 
+/// How far one step of the wheel goes, and one of the arrow keys for a volume.
+const WHEEL: f32 = 60.0;
+const LOUDER: f32 = 0.05;
+
 /// What background threads found out, until the window picks it up. Only the latest counts.
 #[derive(Default)]
 struct News {
@@ -51,6 +63,10 @@ struct News {
     radios: Option<Radios>,
     volumes: Option<Vec<AppVolume>>,
     quiet: Option<bool>,
+    speakers: Option<Vec<Speaker>>,
+    bluetooth: Option<Devices>,
+    wifi: Option<Around>,
+    battery: Option<Option<Battery>>,
 }
 
 static NEWS: Mutex<Option<News>> = Mutex::new(None);
@@ -77,13 +93,22 @@ struct Window {
     settle_at: Option<Instant>,
     /// From the top middle of the window, in real pixels.
     mouse: Option<(f32, f32)>,
-    pressed: Option<Part>,
+    pressed: Option<Spot>,
+    /// What the arrow keys are on. The mouse takes over when it moves.
+    selected: Option<Part>,
+    /// Who had the keyboard before we took it for a list.
+    keyboard_from: Option<HWND>,
     dragging: Option<App>,
     /// Hears about clicks anywhere, only while a click has opened the notch.
     listening: bool,
     media: Option<Media>,
     radios: Option<RadioWatch>,
     volumes: Option<Volumes>,
+    speakers: Option<Speakers>,
+    battery: Option<BatteryWatch>,
+    /// Only while their lists are open.
+    bluetooth: Option<Bluetooth>,
+    wifi: Option<Wifi>,
     _quiet: Option<Quiet>,
 }
 
@@ -144,11 +169,17 @@ pub fn open(module: HINSTANCE, style: &NotchStyle) -> Result<()> {
         settle_at: None,
         mouse: None,
         pressed: None,
+        selected: None,
+        keyboard_from: None,
         dragging: None,
         listening: false,
         media: if sample::is_on() { None } else { watch_media(target) },
         radios: None,
         volumes: None,
+        speakers: None,
+        battery: None,
+        bluetooth: None,
+        wifi: None,
         _quiet: quiet.inspect_err(|_| log::info!("Windows does not tell about do not disturb")).ok(),
     };
     if sample::is_on() {
@@ -237,13 +268,14 @@ fn watch_media(target: isize) -> Option<Media> {
     media.inspect_err(|error| log::error!("no music in the notch: {error}")).ok()
 }
 
-/// What can be clicked in this view, and how round it is.
-fn clickable(part: Part, open: bool) -> Option<f32> {
-    match part {
-        Part::Previous | Part::PlayPause | Part::Next | Part::Settings => Some(14.0),
-        Part::Wifi | Part::Bluetooth if open => Some(10.0),
-        _ => None,
-    }
+/// Something that can be clicked. A radio can be switched, and its list can be opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spot {
+    part: Part,
+    opens: bool,
+    place: Rect,
+    radius: f32,
+    in_list: bool,
 }
 
 impl Window {
@@ -263,6 +295,40 @@ impl Window {
             self.volumes = None;
         } else if self.volumes.is_none() {
             self.volumes = Volumes::watch(move |now| tell(target, |news| news.volumes = Some(now))).ok();
+        }
+        if !self.style.resting.contains(Item::Battery) {
+            self.battery = None;
+        } else if self.battery.is_none() {
+            self.battery = BatteryWatch::start(move |now| tell(target, |news| news.battery = Some(now))).ok();
+        }
+        if !volumes {
+            self.speakers = None;
+            self.data.speakers.clear();
+        } else if self.speakers.is_none() {
+            self.speakers = Speakers::watch(move |now| tell(target, |news| news.speakers = Some(now))).ok();
+        }
+    }
+
+    /// Devices and networks are only looked up while he looks at them.
+    fn watch_list(&mut self) {
+        if sample::is_on() {
+            return;
+        }
+        let target = self.window.0 as isize;
+        let view = self.notch.view();
+        let on = |switch| switch == Some(Switch::On);
+        if view != View::List(Page::Bluetooth) || !on(self.data.radios.bluetooth) {
+            self.bluetooth = None;
+        } else if self.bluetooth.is_none() {
+            self.data.bluetooth = Devices::default();
+            self.bluetooth =
+                Bluetooth::watch(move |now| tell(target, |news| news.bluetooth = Some(now))).ok();
+        }
+        if view != View::List(Page::Wifi) || !on(self.data.radios.wifi) {
+            self.wifi = None;
+        } else if self.wifi.is_none() {
+            self.data.wifi = Around::default();
+            self.wifi = Wifi::watch(move |now| tell(target, |news| news.wifi = Some(now))).ok();
         }
     }
 
@@ -322,12 +388,17 @@ impl Window {
     /// Works out what to show, draws it, and makes the window fit.
     fn update(&mut self) {
         let now = Instant::now();
+        self.watch_list();
         let Some(drawing) = &mut self.view else { return };
         let (pixel, whole) = (self.screen.scale, self.screen.whole);
         let room = ((whole.right - whole.left) as f32 / pixel, (whole.bottom - whole.top) as f32 / pixel);
         let view = self.notch.view();
-        let (shown, open) = (view != View::Hidden, view == View::Expanded);
+        let shown = view != View::Hidden;
+        let keyboard = matches!(view, View::Expanded | View::List(_));
         self.layout = solve(&view, &self.style, &drawing.facts(&self.data, &view, room));
+        if let Some(list) = &self.layout.list {
+            self.data.offset = list.offset;
+        }
         match drawing.show(&view, &self.layout, &self.data, pixel) {
             Ok(size) if shown => {
                 // Room for the old and the new shape until the glass has stopped moving.
@@ -338,13 +409,16 @@ impl Window {
             Ok(_) => {}
             Err(error) => log::error!("could not draw the notch: {error}"),
         }
+        if !keyboard {
+            self.give_keyboard_back();
+        }
         let _ = unsafe { ShowWindow(self.window, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
         if shown {
             report::visible("notch");
         } else {
             self.size = (0, 0);
         }
-        self.glow(open);
+        self.glow();
         self.listen(self.notch.is_pinned());
         self.show_progress();
         self.schedule();
@@ -371,20 +445,58 @@ impl Window {
         Some((x / self.scale() + self.layout.width / 2.0, y / self.scale()))
     }
 
-    fn part(&self) -> Option<(Part, Rect)> {
+    fn hit(&self) -> Option<Hit> {
         let (x, y) = self.pointer()?;
-        self.layout.parts.iter().find(|(_, place)| place.contains(x, y)).copied()
+        self.layout.at(x, y)
     }
 
-    fn glow(&mut self, open: bool) {
-        let place = self.part().and_then(|(part, place)| Some((place, clickable(part, open)?)));
+    /// What a click here, this far from the left, would do. `None` if nothing.
+    fn spot(&self, hit: &Hit, x: f32) -> Option<Spot> {
+        let open = self.notch.view() == View::Expanded;
+        let whole = |opens, radius| {
+            Some(Spot { part: hit.part, opens, place: hit.place, radius, in_list: hit.in_list })
+        };
+        match hit.part {
+            Part::Previous | Part::PlayPause | Part::Next | Part::Settings | Part::Back => whole(false, 14.0),
+            Part::Wifi | Part::Bluetooth if open => {
+                let switch = Tile::new(&hit.place).switch;
+                let cable = hit.part == Part::Wifi && self.data.radios.wifi.is_none();
+                if cable || !switch.contains(x, switch.y) {
+                    return whole(true, 10.0);
+                }
+                let size = switch.height - 12.0;
+                let place = Rect::new(switch.x + 6.0, switch.y + 6.0, size, size);
+                Some(Spot { part: hit.part, opens: false, place, radius: size / 2.0, in_list: false })
+            }
+            Part::Speakers => whole(true, 8.0),
+            Part::ListSwitch => whole(false, hit.place.height / 2.0),
+            Part::More => whole(false, 8.0),
+            Part::Row(index) => {
+                let View::List(page) = self.notch.view() else { return None };
+                let works = self.data.list(page).rows.get(index)?.action != Action::Nothing;
+                if works { whole(false, 10.0) } else { None }
+            }
+            _ => None,
+        }
+    }
+
+    fn spot_under_mouse(&self) -> Option<Spot> {
+        self.spot(&self.hit()?, self.pointer()?.0)
+    }
+
+    fn glow(&mut self) {
+        let place = match self.selected.and_then(|part| self.layout.find(part)) {
+            // Also shown if a click would do nothing, or the arrow keys would seem stuck.
+            Some(hit) => Some((hit.place, 10.0, hit.in_list)),
+            None => self.spot_under_mouse().map(|spot| (spot.place, spot.radius, spot.in_list)),
+        };
         if let Some(view) = &mut self.view {
             let _ = view.glow(place);
         }
     }
 
     fn progress_bar(&self) -> Option<Rect> {
-        self.layout.parts.iter().find(|(part, _)| *part == Part::SongProgress).map(|(_, place)| *place)
+        self.layout.find(Part::SongProgress).map(|hit| hit.place)
     }
 
     fn show_progress(&mut self) {
@@ -471,6 +583,18 @@ impl Window {
             }
             self.data.volumes = volumes;
         }
+        if let Some(speakers) = news.speakers {
+            self.data.speakers = speakers;
+        }
+        if let Some(battery) = news.battery {
+            self.data.battery = battery;
+        }
+        if let Some(devices) = news.bluetooth {
+            self.data.bluetooth = devices;
+        }
+        if let Some(around) = news.wifi {
+            self.data.wifi = around;
+        }
         if let Some(quiet) = news.quiet {
             log::info!("do not disturb is {}", if quiet { "on, so no messages pop up" } else { "off" });
             self.notch.set_do_not_disturb(now, quiet);
@@ -489,7 +613,11 @@ impl Window {
         if place.0.abs() > self.layout.width * scale / 2.0 || place.1 > self.layout.height * scale {
             return self.mouse_left();
         }
-        let entered = self.mouse.replace(place).is_none();
+        let before = self.mouse.replace(place);
+        let entered = before.is_none();
+        if before != self.mouse {
+            self.selected = None;
+        }
         if entered {
             let mut track = TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -503,7 +631,7 @@ impl Window {
             }
             self.schedule();
         }
-        self.glow(self.notch.view() == View::Expanded);
+        self.glow();
     }
 
     fn mouse_left(&mut self) {
@@ -514,14 +642,13 @@ impl Window {
         if self.notch.cursor_left(Instant::now()) {
             self.update();
         }
-        self.glow(false);
+        self.glow();
         self.schedule();
     }
 
     fn mouse_down(&mut self) {
-        let Some((part, place)) = self.part() else { return };
-        self.pressed = Some(part);
-        let Part::AppVolume(index) = part else { return };
+        self.pressed = self.spot_under_mouse();
+        let Some(Hit { part: Part::AppVolume(index), place, .. }) = self.hit() else { return };
         let x = self.pointer().unwrap_or_default().0;
         if VolumeRow::new(&place).grab(x).is_some()
             && let Some(volume) = self.data.volumes.get(index)
@@ -535,9 +662,9 @@ impl Window {
     fn drag(&mut self) {
         let Some(app) = &self.dragging else { return };
         let Some(index) = self.data.volumes.iter().position(|volume| volume.app == *app) else { return };
-        let row = self.layout.parts.iter().find(|(part, _)| *part == Part::AppVolume(index));
-        let (Some((_, place)), Some((x, _))) = (row, self.pointer()) else { return };
-        let level = VolumeRow::new(place).level(x);
+        let row = self.layout.find(Part::AppVolume(index));
+        let (Some(row), Some((x, _))) = (row, self.pointer()) else { return };
+        let level = VolumeRow::new(&row.place).level(x);
         if let Some(volumes) = &self.volumes {
             volumes.set_level(app, level);
         }
@@ -560,36 +687,173 @@ impl Window {
         }
     }
 
-    /// Returns whether the settings of Windows should open.
-    fn mouse_up(&mut self) -> bool {
+    /// Returns the page of Windows that should open.
+    fn mouse_up(&mut self) -> Option<&'static str> {
         let pressed = self.pressed.take();
         if self.dragging.is_some() {
             let _ = unsafe { ReleaseCapture() };
             self.stop_dragging();
-            return false;
+            return None;
         }
         // Sliding off a button before letting go cancels the click.
-        let part = self.part().map(|(part, _)| part);
-        if self.mouse.is_none() || part != pressed {
-            return false;
+        let spot = self.spot_under_mouse();
+        if self.mouse.is_none() || spot != pressed {
+            return None;
         }
-        let open = self.notch.view() == View::Expanded;
-        let press = |button| self.media.iter().for_each(|media| media.press(button));
-        match part {
-            Some(Part::Previous) => press(Button::Previous),
-            Some(Part::PlayPause) => press(Button::PlayPause),
-            Some(Part::Next) => press(Button::Next),
-            Some(Part::Wifi) if open => self.switch(Kind::Wifi),
-            Some(Part::Bluetooth) if open => self.switch(Kind::Bluetooth),
-            Some(Part::AppVolume(index)) => self.mute(index),
-            Some(Part::Settings) => return true,
+        if let Some(spot) = spot {
+            return self.activate(spot.part, spot.opens);
+        }
+        match self.hit() {
+            Some(Hit { part: Part::AppVolume(index), .. }) => self.mute(index),
             _ => {
                 let changed = self.notch.clicked(Instant::now());
                 self.opened(changed);
                 self.update();
             }
         }
-        false
+        None
+    }
+
+    /// A click, or Enter. Returns the page of Windows that should open.
+    fn activate(&mut self, part: Part, opens: bool) -> Option<&'static str> {
+        let press = |button| self.media.iter().for_each(|media| media.press(button));
+        match (part, self.notch.view()) {
+            (Part::Previous, _) => press(Button::Previous),
+            (Part::PlayPause, _) => press(Button::PlayPause),
+            (Part::Next, _) => press(Button::Next),
+            (Part::Settings, _) => return Some("ms-settings:"),
+            (Part::Wifi, _) if self.data.radios.wifi.is_none() => return Some(CABLE_SETTINGS),
+            (Part::Wifi, _) if opens => self.open_list(Page::Wifi),
+            (Part::Bluetooth, _) if opens => self.open_list(Page::Bluetooth),
+            (Part::Speakers, _) => self.open_list(Page::Sound),
+            (Part::Wifi, _) | (Part::ListSwitch, View::List(Page::Wifi)) => self.switch(Kind::Wifi),
+            (Part::Bluetooth, _) | (Part::ListSwitch, View::List(Page::Bluetooth)) => {
+                self.switch(Kind::Bluetooth)
+            }
+            (Part::Back, _) => self.back(),
+            (Part::More, View::List(page)) => return Some(self.data.list(page).more_at),
+            (Part::AppVolume(index), _) => self.mute(index),
+            (Part::Row(index), View::List(page)) => {
+                let row = self.data.list(page).rows.into_iter().nth(index)?;
+                return self.act(row.action);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn act(&mut self, action: Action) -> Option<&'static str> {
+        match action {
+            Action::Nothing => {}
+            Action::Windows(page) => return Some(page),
+            Action::Bluetooth { device, connect } => {
+                self.bluetooth.iter().for_each(|list| list.connect(device, connect))
+            }
+            Action::Join { name, profile } => self.wifi.iter().for_each(|list| list.join(&name, &profile)),
+            Action::Leave => self.wifi.iter().for_each(Wifi::leave),
+            Action::Speaker(id) => {
+                // Shown right away. If Windows refuses, the next report puts it back.
+                self.data.speakers.iter_mut().for_each(|speaker| speaker.chosen = speaker.id == id);
+                self.speakers.iter().for_each(|speakers| speakers.choose(&id));
+                self.update();
+            }
+        }
+        None
+    }
+
+    fn open_list(&mut self, page: Page) {
+        self.data.offset = 0.0;
+        self.selected = None;
+        if self.notch.open_list(Instant::now(), page) {
+            self.take_keyboard();
+            self.update();
+        }
+    }
+
+    fn back(&mut self) {
+        self.data.offset = 0.0;
+        self.selected = None;
+        if self.notch.back(Instant::now()) {
+            self.update();
+        }
+    }
+
+    /// Only after a click into a list. Until then the notch leaves the keyboard alone.
+    fn take_keyboard(&mut self) {
+        let front = unsafe { GetForegroundWindow() };
+        if front != self.window && unsafe { SetForegroundWindow(self.window) }.as_bool() {
+            self.keyboard_from = Some(front);
+        }
+    }
+
+    fn give_keyboard_back(&mut self) {
+        let Some(before) = self.keyboard_from.take() else { return };
+        // He may have gone somewhere else by himself.
+        if unsafe { GetForegroundWindow() } == self.window && !before.is_invalid() {
+            let _ = unsafe { SetForegroundWindow(before) };
+        }
+    }
+
+    /// Another window got the keyboard, for example with Alt+Tab.
+    fn lost_keyboard(&mut self) {
+        if self.keyboard_from.take().is_some() && self.notch.dismiss(Instant::now()) {
+            self.update();
+        }
+    }
+
+    /// Returns the page of Windows that should open.
+    fn key(&mut self, key: VIRTUAL_KEY) -> Option<&'static str> {
+        match key {
+            VK_ESCAPE | VK_BACK => self.back(),
+            VK_UP | VK_DOWN | VK_TAB => {
+                let next = self.layout.step(self.selected, key != VK_UP);
+                self.selected = next;
+                let place = next.and_then(|part| self.layout.find(part)).filter(|hit| hit.in_list);
+                if let (Some(hit), Some(list)) = (place, &self.layout.list) {
+                    self.scroll_to(list.reveal(&hit.place));
+                }
+                self.glow();
+            }
+            VK_LEFT | VK_RIGHT => {
+                if let Some(Part::AppVolume(index)) = self.selected
+                    && let Some(volume) = self.data.volumes.get_mut(index)
+                {
+                    let change = if key == VK_LEFT { -LOUDER } else { LOUDER };
+                    volume.level = (volume.level + change).clamp(0.0, 1.0);
+                    if let Some(volumes) = &self.volumes {
+                        volumes.set_level(&volume.app, volume.level);
+                    }
+                    self.update();
+                } else if key == VK_LEFT && self.layout.list.is_some() {
+                    self.back();
+                }
+            }
+            VK_RETURN | VK_SPACE => return self.selected.and_then(|part| self.activate(part, false)),
+            _ => {}
+        }
+        None
+    }
+
+    fn wheel(&mut self, steps: f32) {
+        if let Some(list) = &self.layout.list {
+            self.scroll_to(list.offset - steps * WHEEL);
+            self.glow();
+        }
+    }
+
+    fn scroll_to(&mut self, offset: f32) {
+        let Some(list) = &mut self.layout.list else { return };
+        let offset = offset.clamp(0.0, list.end());
+        if offset == list.offset {
+            return;
+        }
+        list.offset = offset;
+        self.data.offset = offset;
+        if let Some(view) = &self.view
+            && let Err(error) = view.scroll(list)
+        {
+            log::error!("could not scroll: {error}");
+        }
     }
 
     /// Shown right away. If Windows refuses, the next report puts it back.
@@ -675,8 +939,17 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             with(Window::mouse_down);
         }
         WM_LBUTTONUP => {
-            if with(Window::mouse_up) == Some(true) {
-                app::open_windows_settings();
+            if let Some(Some(page)) = with(Window::mouse_up) {
+                app::open_windows(page);
+            }
+        }
+        WM_MOUSEWHEEL => {
+            let steps = f32::from((wparam.0 >> 16) as i16) / 120.0;
+            with(|notch| notch.wheel(steps));
+        }
+        WM_KEYDOWN => {
+            if let Some(Some(page)) = with(|notch| notch.key(VIRTUAL_KEY(wparam.0 as u16))) {
+                app::open_windows(page);
             }
         }
         WM_RBUTTONUP => app::show_menu(),
@@ -702,6 +975,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         // We work out the scale ourselves when the screens change.
         WM_DPICHANGED => {}
         _ => {
+            if message == WM_ACTIVATE && wparam.0 as u32 & 0xffff == WA_INACTIVE {
+                with(Window::lost_keyboard);
+            }
             if message == WM_INPUT && is_press(lparam) {
                 with(Window::clicked_somewhere);
             }

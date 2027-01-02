@@ -88,6 +88,7 @@ public static class Ui {
   public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(8,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(16,0,0,0,IntPtr.Zero); }
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   public static void Key(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(60); keybd_event(k, 0, 2, IntPtr.Zero); }
+  public static void Wheel(int steps) { mouse_event(0x800,0,0,steps * 120,IntPtr.Zero); }
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4,0,0,0,IntPtr.Zero); }
 }
 "@
@@ -426,6 +427,9 @@ Start-Process $app
 Wait-Until "it starts with sample data" { [Ui]::IsWindowVisible((Notch)) -and [Ui]::IsWindowVisible((Dock)) }
 Start-Sleep 5
 Family-Shot "sample-rest" 60
+Frames "frames-music" @{ L = $middle - 160; T = 20; R = $middle + 160; B = 34 }
+$now = Desktop; $cpu = $now.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $now.Refresh()
+Write-Host ("idle: with music {0:n0} ms CPU in 10 s" -f ($now.TotalProcessorTime.TotalMilliseconds - $cpu))
 [Ui]::SetCursorPos($middle, 10) | Out-Null
 Wait-Until "the player opens with sample data" { (Notch-High) -gt $rest * 2 }
 Start-Sleep 1
@@ -434,5 +438,29 @@ Family-Shot "sample-player" 130
 Wait-Until "a click opens the quick settings" { (Notch-High) -gt $rest * 6 }
 Start-Sleep 1
 Family-Shot "sample-settings" 480
+# The lists in it.
+$front = [Ui]::GetForegroundWindow()
+if ($front -eq (Notch)) { throw "the notch took the keyboard too early" }
+function Key([string]$Keys) { [Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep -Milliseconds 500 }
+[Ui]::Click($middle - 102, 99)
+Frames "frames-list" @{ L = $middle - 240; T = 20; R = $middle + 240; B = 130 }
+Wait-Until "a click into a list takes the keyboard" { [Ui]::GetForegroundWindow() -eq (Notch) }
+Start-Sleep 1
+Notch-Shot "list-wifi"
+Key "{ESC}"
+Notch-Shot "list-back"
+[Ui]::Click($middle + 116, 99); Start-Sleep 1
+Notch-Shot "list-bluetooth"
+[Ui]::Wheel(-3); Start-Sleep 1
+Notch-Shot "list-scrolled"
+foreach ($i in 1..3) { Key "{DOWN}" }
+Notch-Shot "list-keys"
+Key "{ESC}"
+[Ui]::Click($middle - 87, 236); Start-Sleep 1
+Notch-Shot "list-sound"
+Key "{ESC}"
+Key "{ESC}"
+Wait-Until "Escape closes it step by step" { (Notch-High) -eq $rest }
+Wait-Until "and the keyboard goes back" { [Ui]::GetForegroundWindow() -eq $front }
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "and quits" { -not (Desktop) -and -not (Guard) }
