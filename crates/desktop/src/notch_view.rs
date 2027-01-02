@@ -243,6 +243,13 @@ impl NotchView {
         }
     }
 
+    /// Moves all of it up or down, to slide in from behind the edge of the screen.
+    pub fn slide(&self, from: Option<f32>, to: f32) {
+        if let Err(error) = self.glass.slide(from, to, FLOW) {
+            log::error!("could not move the notch: {error}");
+        }
+    }
+
     /// Draws the view, and lets the glass flow into its shape. Returns its size in real pixels.
     pub fn show(&mut self, view: &View<'_>, layout: &Layout, data: &Data, scale: f32) -> Result<(i32, i32)> {
         let kind = match view {

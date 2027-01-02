@@ -75,6 +75,8 @@ public static class Ui {
   public static int Resolution(int w, int h) { var m = new Mode(); m.Size = (short)Marshal.SizeOf(typeof(Mode)); m.Width = w; m.Height = h; m.Fields = 0x180000; return ChangeDisplaySettingsW(ref m, 0); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(8,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(16,0,0,0,IntPtr.Zero); }
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  public static void Key(byte k) { keybd_event(k, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(60); keybd_event(k, 0, 2, IntPtr.Zero); }
   public static void Wheel(int steps) { mouse_event(0x800,0,0,steps * 120,IntPtr.Zero); }
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4,0,0,0,IntPtr.Zero); }
 }
@@ -182,6 +184,90 @@ Wait-Until "it also hides without animations" { -not (Dock-Out) }
 [Ui]::ShowWindow((Test-Window), 9) | Out-Null
 Wait-Until "and comes back" { Dock-Out }
 [Ui]::Animate($true)
+
+# The Start menu.
+Set-Content "$data/settings.toml" "[start]`nwindows_key = true"
+Start-Sleep 2
+function Dock-High { $d = Dock-Rect; $d.B - $d.T }
+function Menu-Open { (Dock-High) -gt 300 }
+function Menu-Closed { (Dock-High) -lt 150 }
+$half = [int](((Dock-High) - 12) / 2)
+# The dock does not move when the menu opens around it.
+function Start-Click { $d = Dock-Rect; if (Menu-Closed) { $script:button = $d.L + $half }; [Ui]::Click($script:button, $d.B - 12 - $half); [Ui]::SetCursorPos(5, 300) | Out-Null }
+function Type-Keys([string]$Keys) { [Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep -Milliseconds 700 }
+function Front-Name { $w = [Ui]::GetForegroundWindow(); (Get-Process | Where-Object { $_.MainWindowHandle -eq $w } | Select-Object -First 1).Name }
+# What moves over a bigger area, each picture at a third of its size.
+function Small-Frames([string]$Name) {
+    $size = New-Object Drawing.Size 760, 700; $top = [Math]::Max(0, $tall - 700); $shots = @(); $times = @()
+    foreach ($i in 0..8) { $b = New-Object Drawing.Bitmap 760, 700; [Drawing.Graphics]::FromImage($b).CopyFromScreen($middle - 380, $top, 0, 0, $size); $shots += $b; $times += [Environment]::TickCount; Start-Sleep -Milliseconds 15 }
+    $image = New-Object Drawing.Bitmap 1140, 1050; $g = [Drawing.Graphics]::FromImage($image)
+    foreach ($i in 0..8) { $g.DrawImage($shots[$i], ($i % 3) * 380, [Math]::Floor($i / 3) * 350, 380, 350) }
+    $m = New-Object IO.MemoryStream; $image.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+    Write-Host "$Name after $(($times | ForEach-Object { $_ - $times[0] }) -join ', ') ms"
+    Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
+}
+Wait-Until "the Start menu knows the apps" { Log-Has desktop "Start menu:" }
+Write-Host "apps here: $((Get-StartApps | ForEach-Object { "$($_.Name) = $($_.AppID)" }) -join ' | ')"
+[Ui]::Click(200, 95)
+Start-Sleep 1
+$front = [Ui]::GetForegroundWindow()
+Start-Click
+Small-Frames "frames-start"
+Wait-Until "the button opens the Start menu" { Menu-Open }
+Start-Sleep 1
+Screenshot "start-welcome"
+if ([Ui]::GetForegroundWindow() -ne (Dock)) { throw "the Start menu did not get the keyboard" }
+Type-Keys "disp"
+Screenshot "start-search"
+Type-Keys "zzzz"
+Screenshot "start-nothing"
+Type-Keys "{ESC}"
+if (-not (Menu-Open)) { throw "Escape should clear the text first" }
+Type-Keys "{ESC}"
+Wait-Until "Escape closes it" { Menu-Closed }
+if ([Ui]::GetForegroundWindow() -ne $front) { throw "the keyboard did not go back to the window before" }
+Start-Click
+Wait-Until "it opens again" { Menu-Open }
+Start-Click
+Wait-Until "the button closes it too" { Menu-Closed }
+[Ui]::Key(0x5B)
+Wait-Until "the Windows key opens it" { Menu-Open }
+Start-Sleep 1
+if ([Ui]::GetForegroundWindow() -ne (Dock)) { throw "the Windows key did not bring the keyboard along" }
+[Ui]::Click(110, 200)
+Wait-Until "a click somewhere else closes it" { Menu-Closed }
+Start-Click
+Wait-Until "it opens once more" { Menu-Open }
+Type-Keys "display"
+Type-Keys "{ENTER}"
+Wait-Until "Enter opens what was found" { Get-Process SystemSettings -ErrorAction SilentlyContinue }
+Wait-Until "and closes the menu" { Menu-Closed }
+Start-Sleep 2
+Write-Host "in front after that: $(Front-Name)"
+Get-Process SystemSettings, ApplicationFrameHost -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not (Test-Path "$data/opened.txt")) { throw "the opened app was not remembered" }
+[Ui]::ShowWindow((Test-Window), 3) | Out-Null
+Wait-Until "the dock hides again" { -not (Dock-Out) }
+Start-Sleep 1
+[Ui]::Key(0x5B)
+Wait-Until "the Windows key brings the hidden dock back with the menu" { (Dock-Out) -and (Menu-Open) }
+Start-Sleep 1
+Screenshot "start-over-window"
+[Ui]::Key(0x5B)
+Wait-Until "and closes it" { Menu-Closed }
+Wait-Until "then the dock hides" { -not (Dock-Out) }
+[Ui]::ShowWindow((Test-Window), 9) | Out-Null
+Wait-Until "the dock is back" { Dock-Out }
+Start-Sleep 1
+[Ui]::Animate($false)
+Start-Click
+Small-Frames "frames-start-still"
+Wait-Until "it opens without animations" { Menu-Open }
+Type-Keys "{ESC}"
+Wait-Until "and closes without them" { Menu-Closed }
+[Ui]::Animate($true)
+Write-Host "times: $((Select-String "$data/desktop.log" -Pattern 'opened in .*').Matches.Value -join ' | ')"
+
 # The notch.
 $wide = [Ui]::GetSystemMetrics(0); $tall = [Ui]::GetSystemMetrics(1); $middle = [int]($wide / 2)
 Wait-Until "the notch is at the top, in the middle" { [Ui]::IsWindowVisible((Notch)) -and (Notch-InPlace) }
@@ -268,6 +354,13 @@ Stop-Process -Id $form.Id -Force
 Wait-Until "the dock shrinks when it closes" { $n = Dock-Rect; ($n.R - $n.L) -lt ($r.R - $r.L) }
 
 $first = (Desktop).Id
+# Somebody who has used the Start menu for a while.
+# The machine has next to no apps, so pages of the settings are the pins.
+$apps = @((Get-StartApps).AppID)
+$pins = @("display", "sound", "notifications", "multitasking", "about", "bluetooth", "clipboard", "nightlight" | ForEach-Object { "ms-settings:$_" }) + $apps[0]
+$seconds = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+$n = 0; $apps | Select-Object -Skip 1 | ForEach-Object { $n++; "$(30 - $n).0`t$($seconds - 60 * $n)`t$_" } | Set-Content "$data/opened.txt"
+Set-Content "$data/settings.toml" "[start]`npinned = [$(($pins | ForEach-Object { "'$_'" }) -join ', ')]"
 Set-Content "$data/taskbar-hidden" "appbar-state=2"
 Stop-Process -Id $first -Force
 Wait-Until "the guard brings the taskbar back after a crash" { -not (Test-Path "$data/taskbar-hidden") }
@@ -280,7 +373,31 @@ Start-Sleep 20
 $now.Refresh()
 Write-Host ("idle: app {0:n1} MB, guard {1:n1} MB private, {2:n0} ms CPU in 20 s" -f ($now.PrivateMemorySize64 / 1MB), ((Guard).PrivateMemorySize64 / 1MB), ($now.TotalProcessorTime.TotalMilliseconds - $cpu))
 
-Start-Sleep 40
+Start-Click
+Wait-Until "the menu opens with apps in it" { Menu-Open }
+Start-Sleep 1
+Screenshot "start-home"
+Type-Keys "{DOWN}{RIGHT}"
+$d = Dock-Rect
+[Ui]::SetCursorPos($d.L + 300, $d.T + 160) | Out-Null
+Start-Sleep 1
+Screenshot "start-chosen"
+[Ui]::RightClick($d.L + 65, $d.T + 160)
+Start-Sleep 1
+Screenshot "start-right-click"
+Type-Keys "{ESC}"
+[Ui]::Click($d.R - 38, $d.T + 38)
+Start-Sleep 1
+Screenshot "start-power"
+Type-Keys "{ESC}"
+if (-not (Menu-Open)) { throw "closing the small menu closed the Start menu" }
+$now.Refresh(); $cpu = $now.TotalProcessorTime.TotalMilliseconds
+Start-Sleep 10
+$now.Refresh()
+Write-Host ("idle: with the Start menu open {0:n1} MB, {1:n0} ms CPU in 10 s" -f ($now.PrivateMemorySize64 / 1MB), ($now.TotalProcessorTime.TotalMilliseconds - $cpu))
+Type-Keys "{ESC}"
+Wait-Until "it closes" { Menu-Closed }
+Start-Sleep 20
 Write-Host "--- desktop.log"; Get-Content "$data/desktop.log" | Select-Object -Last 45
 if (-not (Log-Has desktop "of processor time")) { throw "no report after a minute" }
 Set-Content "$data/settings.toml" "version = 1`n[dock]`nreserve_space = true"
@@ -334,3 +451,6 @@ Wait-Until "Escape closes it step by step" { (Notch-High) -eq $rest }
 Wait-Until "and the keyboard goes back" { [Ui]::GetForegroundWindow() -eq $front }
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "and quits" { -not (Desktop) -and -not (Guard) }
+
+Remove-Item env:CUSTOM_DESKTOP_SAMPLE
+. "$PSScriptRoot/monitors.ps1"

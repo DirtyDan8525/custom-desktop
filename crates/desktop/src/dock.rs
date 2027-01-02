@@ -5,6 +5,8 @@ use std::time::Instant;
 
 use cd_core::autohide::{self, AutoHide, Place};
 use cd_core::dock::{Click, Item, Layout, Model, Pin, Window};
+use cd_core::monitors::{self, Part};
+use cd_core::start::place::{Around, Rect};
 use cd_core::{screen, settings};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -30,7 +32,8 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::dock_view::{DockView, FLOW};
 use crate::edge::Edge;
-use crate::{apps, fullscreen, monitor, report};
+use crate::start::{self, Menu};
+use crate::{apps, fullscreen, monitor, report, studio};
 
 const CLASS: PCWSTR = w!("CustomDesktop.Dock");
 const APPBAR: u32 = WM_APP + 10;
@@ -52,15 +55,23 @@ struct Dock {
     pins: Vec<Pin>,
     known: Vec<Window>,
     layout: Layout,
+    scale: f32,
+    /// The Start menu, which grows out of the dock.
+    menu: Menu,
     reserved: bool,
     hovered: Option<usize>,
     pressed: Option<usize>,
+    /// The same two for the Start button.
+    on_start: bool,
+    start_pressed: bool,
     /// Whether the mouse is over the window, which also covers the gap below the dock.
     inside: bool,
     hiding: AutoHide,
     shown: Place,
     edge: Edge,
-    /// The main screen, and the height that the dock stands on.
+    /// Sliding out of a screen, to come back on another one.
+    leaving: bool,
+    /// The screen it is on, and the height that it stands on.
     screen: RECT,
     floor: i32,
     /// The window is wider than the dock while that shrinks.
@@ -72,7 +83,14 @@ struct Dock {
 }
 
 /// What a pin or unpin asks the app to save.
-pub type SavePins = fn(Vec<String>);
+pub type SavePins = fn(Vec<String>, Pinned);
+
+/// Where the apps are pinned.
+#[derive(Clone, Copy, Debug)]
+pub enum Pinned {
+    Dock,
+    Start,
+}
 
 thread_local! {
     static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) };
@@ -89,7 +107,12 @@ fn post(window: HWND, message: u32) {
     let _ = unsafe { PostMessageW(Some(window), message, WPARAM(0), LPARAM(0)) };
 }
 
-pub fn open(module: HINSTANCE, settings: &settings::Dock, save: SavePins) -> Result<()> {
+pub fn open(
+    module: HINSTANCE,
+    settings: &settings::Dock,
+    start: &settings::Start,
+    save: SavePins,
+) -> Result<()> {
     SAVE.set(Some(save));
     unsafe {
         let class = WNDCLASSW {
@@ -129,13 +152,18 @@ pub fn open(module: HINSTANCE, settings: &settings::Dock, save: SavePins) -> Res
             pins: settings.pinned.iter().map(|pin| apps::read_pin(pin)).collect(),
             known: Vec::new(),
             layout: Layout::new(settings, 1.0, &[]),
+            scale: 1.0,
+            menu: Menu::new(window, start),
             reserved: false,
             hovered: None,
             pressed: None,
+            on_start: false,
+            start_pressed: false,
             inside: false,
             hiding: AutoHide::default(),
             shown: Place::Gone,
             edge,
+            leaving: false,
             screen: RECT::default(),
             floor: 0,
             width: 0,
@@ -177,12 +205,13 @@ pub fn is_open() -> bool {
     DOCK.with(|dock| dock.try_borrow().is_ok_and(|dock| dock.is_some()))
 }
 
-pub fn apply(settings: &settings::Dock) {
+pub fn apply(settings: &settings::Dock, start: &settings::Start) {
     with(|dock| {
         if settings.pinned != dock.settings.pinned {
             dock.pins = settings.pinned.iter().map(|pin| apps::read_pin(pin)).collect();
         }
         dock.settings = settings.clone();
+        dock.menu.apply(start);
         dock.refresh(true);
     });
 }
@@ -190,19 +219,20 @@ pub fn apply(settings: &settings::Dock) {
 /// Windows were opened, moved or closed. Gets out of their way, or comes back.
 pub fn windows_moved() {
     with(|dock| {
-        // Only real apps. There are all kinds of invisible helpers that lie over everything.
-        let seen: Vec<_> =
-            dock.known.iter().filter_map(|window| monitor::describe(HWND(window.handle as _))).collect();
-        let (width, height) = (dock.layout.width(), dock.layout.height());
-        let left = screen::middle(monitor::edges(&dock.screen), width);
-        let top = dock.floor - dock.layout.gap - height;
-        dock.hiding.set_crowded(autohide::is_crowded([left, top, left + width, top + height], &seen));
+        dock.look_around();
         dock.show_or_hide();
     });
 }
 
-pub fn fullscreen_changed() {
-    with(Dock::show_or_hide);
+/// A game started or ended somewhere, so the dock may have to go to another screen or hide.
+pub fn change_screen() {
+    with(|dock| {
+        if fullscreen::is_hidden(Part::Dock) {
+            dock.show_or_hide();
+        } else {
+            dock.place();
+        }
+    });
 }
 
 /// The mouse touched the line at the bottom of the screen.
@@ -225,6 +255,8 @@ pub fn set_up_glass_again() {
 /// Starts from nothing, for when the glass looks wrong.
 pub fn rebuild() {
     with(|dock| {
+        dock.close_menu();
+        dock.menu.drop_view();
         dock.view = None;
         dock.shown = Place::Gone;
         match DockView::new(dock.window) {
@@ -254,6 +286,37 @@ pub fn explorer_restarted() {
     });
 }
 
+pub fn with_menu<R>(act: impl FnOnce(&mut Menu) -> R) -> Option<R> {
+    with(|dock| act(&mut dock.menu))
+}
+
+/// Returns whether it is open now and was not before.
+pub fn open_menu() -> Option<bool> {
+    with(Dock::open_menu)
+}
+
+/// Returns the window that had the keyboard before, or `None` if the menu was not open.
+pub fn close_menu() -> Option<HWND> {
+    with(|dock| dock.menu.is_open().then(|| dock.close_menu())).flatten()
+}
+
+/// The open menu may need another size.
+pub fn menu_changed() {
+    with(|dock| {
+        if dock.menu.is_open() {
+            dock.show_menu();
+            dock.fit();
+            dock.settle_soon();
+        }
+    });
+}
+
+pub fn save_menu_pins(pins: Vec<String>) {
+    if let Some(save) = SAVE.get() {
+        save(pins, Pinned::Start);
+    }
+}
+
 unsafe extern "system" fn cloaked(
     _: HWINEVENTHOOK,
     _: u32,
@@ -269,7 +332,7 @@ unsafe extern "system" fn cloaked(
 }
 
 fn watch_taskbar() -> HWINEVENTHOOK {
-    let Some((taskbar, _)) = monitor::taskbar() else { return HWINEVENTHOOK::default() };
+    let Some((taskbar, _)) = monitor::taskbars().first().copied() else { return HWINEVENTHOOK::default() };
     let (mut process, event) = (0, EVENT_OBJECT_LOCATIONCHANGE);
     unsafe {
         let thread = GetWindowThreadProcessId(taskbar, Some(&mut process));
@@ -286,7 +349,7 @@ unsafe extern "system" fn taskbar_moved(
     _: u32,
     _: u32,
 ) {
-    if object == 0 && child == 0 && monitor::taskbar().is_some_and(|(taskbar, _)| taskbar == window) {
+    if object == 0 && child == 0 && monitor::taskbars().iter().any(|(taskbar, _)| *taskbar == window) {
         with(Dock::refresh_soon);
     }
 }
@@ -307,21 +370,51 @@ impl Dock {
     }
 
     /// Where the dock stands, without reserving anything.
-    fn free_floor(main: &monitor::Screen) -> i32 {
-        let taskbar = monitor::taskbar().map(|(_, place)| place);
-        autohide::floor(monitor::edges(&main.whole), monitor::edges(&main.free), taskbar)
+    fn free_floor(screen: &monitor::Screen) -> i32 {
+        let (whole, free) = (monitor::edges(&screen.whole), monitor::edges(&screen.free));
+        let taskbars = monitor::taskbars();
+        let floors = taskbars.iter().map(|(_, place)| autohide::floor(whole, free, Some(*place)));
+        floors.min().unwrap_or(free[3])
+    }
+
+    /// Where the dock should be. An open Start menu stays where it is for now.
+    fn target(&self) -> Option<monitor::Screen> {
+        let here = monitor::edges(&self.screen);
+        let stay = self.menu.is_open() && fullscreen::is_usable(here);
+        if stay { monitor::screen_at(here) } else { fullscreen::screen(Part::Dock) }
+    }
+
+    /// Notices what lies over the dock.
+    fn look_around(&mut self) {
+        // Only real apps. There are all kinds of invisible helpers that lie over everything.
+        let seen: Vec<_> =
+            self.known.iter().filter_map(|window| monitor::describe(HWND(window.handle as _))).collect();
+        let (width, height) = (self.layout.width(), self.layout.height());
+        let left = screen::middle(monitor::edges(&self.screen), width);
+        let top = self.floor - self.layout.gap - height;
+        self.hiding.set_crowded(autohide::is_crowded([left, top, left + width, top + height], &seen));
     }
 
     fn floor_moved(&self) -> bool {
         !self.settings.reserve_space
-            && monitor::primary().is_some_and(|main| Self::free_floor(&main) != self.floor)
+            && !self.leaving
+            && self.target().is_some_and(|screen| Self::free_floor(&screen) != self.floor)
     }
 
     /// Works out the size, reserves the space, moves the window and draws.
     fn place(&mut self) {
         // Windows tells us again once the screen is back.
-        let Some(main) = monitor::primary() else { return };
-        self.layout = Layout::new(&self.settings, main.scale, self.model.items());
+        let Some(main) = self.target() else { return };
+        // The new screen gets it once it has left the old one.
+        if self.leaving || self.leave(&main) {
+            return;
+        }
+        let (items, button) = (self.model.items(), self.menu.has_button());
+        self.layout = monitors::dock_layout(monitor::edges(&main.whole), main.scale, |scale| {
+            let layout = Layout::new(&self.settings, scale, items);
+            if button { layout.with_start() } else { layout }
+        });
+        self.scale = main.scale;
         let floor = if self.settings.reserve_space {
             self.reserve_space(main.whole)
         } else {
@@ -330,10 +423,12 @@ impl Dock {
         };
         let risen = self.floor - floor;
         let moved = self.screen != main.whole;
+        let first = self.screen == RECT::default();
         (self.screen, self.floor) = (main.whole, floor);
         // Another app may be under the mouse after this.
         self.hover(None);
-        self.pressed = None;
+        self.hover_start(false);
+        (self.pressed, self.start_pressed) = (None, false);
         if let Some(view) = &mut self.view
             && let Err(error) = view.draw(self.model.items(), &self.layout)
         {
@@ -342,6 +437,11 @@ impl Dock {
         // Room for the old and the new width until nothing moves any more.
         let width = self.layout.width();
         self.width = if moved { width } else { width.max(self.width + (self.width - width) % 2) };
+        if self.menu.is_open() {
+            self.show_menu();
+        } else {
+            self.menu.place(self.around());
+        }
         self.fit();
         if let Some(view) = &self.view
             && self.shown == Place::Out
@@ -350,19 +450,129 @@ impl Dock {
         {
             // The window is already there, so the dock catches up.
             view.slide(Some(risen as f32), 0.0);
+        } else if let Some(view) = &self.view
+            && self.shown == Place::Out
+            && moved
+        {
+            // Its screen is gone.
+            view.slide(Some((self.layout.height() + self.layout.gap) as f32), 0.0);
         }
         self.settle_soon();
-        self.hover(self.under_mouse());
+        if let Some((x, y)) = self.mouse() {
+            self.hover_at(x, y);
+        }
+        if moved {
+            self.edge.hide();
+            // A dock that was just turned on shows itself for a moment, whatever is in its way.
+            if !first {
+                self.look_around();
+            }
+            if self.shown == Place::Tucked {
+                self.shown = Place::Gone;
+            }
+        }
         self.show_or_hide();
+    }
+
+    /// Starts to slide out if the dock has to go to another screen. Returns false if it can go there
+    /// right now.
+    fn leave(&mut self, to: &monitor::Screen) -> bool {
+        let other = self.screen != to.whole && fullscreen::is_there(monitor::edges(&self.screen));
+        if !other || self.shown != Place::Out || !studio::moves() {
+            return false;
+        }
+        if self.menu.is_open() {
+            self.close_menu();
+        }
+        let Some(view) = &self.view else { return false };
+        view.slide(None, (self.layout.height() + self.layout.gap) as f32);
+        self.leaving = true;
+        self.settle_soon();
+        true
+    }
+
+    /// The dock is below the edge of the old screen.
+    fn arrive(&mut self) {
+        self.leaving = false;
+        let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
+        self.shown = Place::Gone;
+        self.forget_mouse(Instant::now());
+        self.place();
+    }
+
+    /// What the Start menu has to fit to.
+    fn around(&self) -> Around {
+        let (width, height) = (self.layout.width(), self.layout.height());
+        let left = screen::middle(monitor::edges(&self.screen), width);
+        let RECT { left: x, top: y, right, bottom } = self.screen;
+        Around {
+            dock: Rect::new(left, self.floor - self.layout.gap - height, width, height),
+            screen: Rect::new(x, y, right - x, bottom - y),
+            icon: self.settings.icon_size,
+            scale: self.scale,
+        }
+    }
+
+    /// Opens the menu, or fits it to what changed around it.
+    fn show_menu(&mut self) {
+        let around = self.around();
+        let Some(view) = &mut self.view else { return };
+        match self.menu.show(around, view.inside()) {
+            Ok(()) => view.grow(self.menu.size()),
+            Err(error) => {
+                log::error!("could not draw the Start menu: {error}");
+                self.close_menu();
+            }
+        }
+    }
+
+    fn open_menu(&mut self) -> bool {
+        // Nothing covers a game.
+        if self.menu.is_open() || self.leaving || fullscreen::is_hidden(Part::Dock) {
+            return false;
+        }
+        self.hiding.set_menu(Instant::now(), true);
+        self.show_menu();
+        if !self.menu.is_open() {
+            self.hiding.set_menu(Instant::now(), false);
+            return false;
+        }
+        self.fit();
+        self.show_or_hide();
+        self.settle_soon();
+        true
+    }
+
+    fn close_menu(&mut self) -> HWND {
+        let before = self.menu.close();
+        if let Some(view) = &mut self.view {
+            view.grow(None);
+        }
+        self.hiding.set_menu(Instant::now(), false);
+        self.show_or_hide();
+        self.settle_soon();
+        // It may have to go to another screen, which waited for this.
+        if fullscreen::screen(Part::Dock).is_some_and(|screen| screen.whole != self.screen) {
+            post(self.window, PLACE);
+        }
+        before
+    }
+
+    /// The window without the gap below the glass. The open menu needs more than the dock.
+    fn size(&self) -> (i32, i32) {
+        let (width, height) = self.menu.size().unwrap_or_default();
+        (self.width.max(width), self.layout.height().max(height))
     }
 
     /// The window reaches down to the floor, so that the dock can slide behind it and the mouse
     /// does not leave on the way there.
     fn fit(&self) {
-        let height = self.layout.height() + self.layout.gap;
-        let x = screen::middle(monitor::edges(&self.screen), self.width);
+        let (width, height) = self.size();
+        self.menu.shift.set((width - self.menu.size().map_or(width, |size| size.0)) / 2);
+        let height = height + self.layout.gap;
+        let x = screen::middle(monitor::edges(&self.screen), width);
         let (top, y) = (Some(HWND_TOPMOST), self.floor - height);
-        let _ = unsafe { SetWindowPos(self.window, top, x, y, self.width, height, SWP_NOACTIVATE) };
+        let _ = unsafe { SetWindowPos(self.window, top, x, y, width, height, SWP_NOACTIVATE) };
     }
 
     fn settle_soon(&self) {
@@ -371,10 +581,13 @@ impl Dock {
 
     /// Nothing moves any more.
     fn settled(&mut self) {
+        if self.leaving {
+            return self.arrive();
+        }
         if let Some(view) = &mut self.view {
             view.settled();
         }
-        if self.width != self.layout.width() {
+        if self.menu.settled() || self.width != self.layout.width() {
             self.width = self.layout.width();
             self.fit();
         }
@@ -387,10 +600,20 @@ impl Dock {
 
     fn show_or_hide(&mut self) {
         let now = Instant::now();
+        let hidden = fullscreen::is_hidden(Part::Dock);
+        if self.leaving && !hidden {
+            return;
+        }
+        self.leaving = false;
         self.hiding.enabled = self.settings.auto_hide;
-        self.hiding.fullscreen = fullscreen::is_on();
-        let empty = self.model.items().is_empty();
+        self.hiding.fullscreen = hidden;
+        let empty = self.model.items().is_empty() && !self.layout.has_start() && !self.menu.is_open();
         let place = if empty { Place::Gone } else { self.hiding.place(now) };
+        if place == Place::Gone && self.menu.is_open() {
+            // Comes back here once it is closed.
+            self.close_menu();
+            return;
+        }
         if place != self.shown
             && let Some(view) = &self.view
         {
@@ -436,7 +659,8 @@ impl Dock {
         self.inside = false;
         self.hiding.mouse_left(now);
         self.hover(None);
-        self.pressed = None;
+        self.hover_start(false);
+        (self.pressed, self.start_pressed) = (None, false);
     }
 
     fn bar(&self) -> APPBARDATA {
@@ -488,12 +712,38 @@ impl Dock {
         self.hovered = index;
     }
 
-    /// The app at this place in the window.
-    fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        self.layout.hit(x - (self.width - self.layout.width()) / 2, y)
+    fn hover_start(&mut self, on: bool) {
+        if std::mem::replace(&mut self.on_start, on) != on
+            && let Some(view) = &self.view
+        {
+            view.hover_start(on);
+        }
     }
 
-    fn under_mouse(&self) -> Option<usize> {
+    fn hover_at(&mut self, x: i32, y: i32) {
+        self.hover(self.hit(x, y));
+        self.hover_start(self.hits_start(x, y));
+    }
+
+    /// From a place in the window to one in the dock, which is at the bottom in the middle.
+    fn in_dock(&self, x: i32, y: i32) -> (i32, i32) {
+        let (width, height) = self.size();
+        (x - (width - self.layout.width()) / 2, y - (height - self.layout.height()))
+    }
+
+    /// The app at this place in the window.
+    fn hit(&self, x: i32, y: i32) -> Option<usize> {
+        let (x, y) = self.in_dock(x, y);
+        self.layout.hit(x, y)
+    }
+
+    fn hits_start(&self, x: i32, y: i32) -> bool {
+        let (x, y) = self.in_dock(x, y);
+        self.layout.hits_start(x, y)
+    }
+
+    /// Where the mouse is in the window, or outside it.
+    fn mouse(&self) -> Option<(i32, i32)> {
         if self.shown != Place::Out {
             return None;
         }
@@ -502,7 +752,7 @@ impl Dock {
             GetCursorPos(&mut mouse).ok()?;
             GetWindowRect(self.window, &mut place).ok()?;
         }
-        self.hit(mouse.x - place.left, mouse.y - place.top)
+        Some((mouse.x - place.left, mouse.y - place.top))
     }
 
     fn mouse_moved(&mut self, x: i32, y: i32) {
@@ -518,12 +768,12 @@ impl Dock {
             };
             let _ = unsafe { TrackMouseEvent(&mut track) };
         }
-        self.hover(self.hit(x, y));
+        self.hover_at(x, y);
     }
 }
 
-/// Shows a menu just above the dock. Must not be called from inside `with`.
-fn pick(window: HWND, choices: &[Option<String>]) -> Option<usize> {
+/// Shows a menu just above the mouse or another place. Must not be called from inside `with`.
+pub fn pick(window: HWND, choices: &[Option<String>], at: Option<POINT>) -> Option<usize> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         for (index, choice) in choices.iter().enumerate() {
@@ -539,13 +789,17 @@ fn pick(window: HWND, choices: &[Option<String>]) -> Option<usize> {
         let before = GetForegroundWindow();
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
+        let cursor = at.unwrap_or(cursor);
         let _ = SetForegroundWindow(window);
         let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | TPM_CENTERALIGN;
         let picked = TrackPopupMenu(menu, flags, cursor.x, cursor.y, None, window, None).0 as usize;
         let _ = DestroyMenu(menu);
-        let _ = SetForegroundWindow(before);
+        // The Start menu keeps the keyboard, unless somebody clicked elsewhere.
+        if before != window {
+            let _ = SetForegroundWindow(before);
+        }
         with(|dock| {
-            dock.hiding.set_menu(Instant::now(), false);
+            dock.hiding.set_menu(Instant::now(), dock.menu.is_open());
             dock.show_or_hide();
         });
         picked.checked_sub(1)
@@ -569,7 +823,7 @@ fn click(window: HWND, index: usize, item: Item) {
         Click::Choose => {
             let titles: Vec<_> =
                 item.windows.iter().map(|window| Some(shorten(apps::title(*window)))).collect();
-            if let Some(index) = pick(window, &titles) {
+            if let Some(index) = pick(window, &titles, None) {
                 apps::activate(item.windows[index]);
             }
         }
@@ -585,7 +839,7 @@ fn menu(window: HWND, index: usize, item: Item) {
         1 => choices.extend([None, Some("Close window".into())]),
         count => choices.extend([None, Some(format!("Close all {count} windows"))]),
     }
-    match pick(window, &choices) {
+    match pick(window, &choices, None) {
         Some(0) => launch(index, &item),
         Some(1) => {
             let pins = with(|dock| {
@@ -598,7 +852,7 @@ fn menu(window: HWND, index: usize, item: Item) {
                 pins
             });
             if let (Some(pins), Some(save)) = (pins, SAVE.get()) {
-                save(pins);
+                save(pins, Pinned::Dock);
             }
         }
         Some(_) => item.windows.into_iter().for_each(apps::close),
@@ -617,6 +871,9 @@ fn item_at(lparam: LPARAM) -> Option<(usize, Item)> {
 }
 
 unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(result) = start::message(window, message, wparam, lparam) {
+        return result;
+    }
     match message {
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
@@ -632,7 +889,12 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         WM_LBUTTONDOWN => {
             with(|dock| {
                 let (x, y) = point(lparam);
-                dock.pressed = dock.hit(x, y);
+                (dock.pressed, dock.start_pressed) = (dock.hit(x, y), dock.hits_start(x, y));
+                if dock.start_pressed
+                    && let Some(view) = &dock.view
+                {
+                    view.press_start();
+                }
                 if let (Some(index), Some(view)) = (dock.pressed, &dock.view) {
                     view.press(index);
                 }
@@ -643,15 +905,28 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             if let Some(index) = pressed {
                 with(|dock| dock.view.as_ref().map(|view| view.hover(index, dock.hovered == Some(index))));
             }
+            let (x, y) = point(lparam);
+            let start = with(|dock| {
+                let pressed = std::mem::take(&mut dock.start_pressed);
+                if pressed && let Some(view) = &dock.view {
+                    view.hover_start(dock.on_start);
+                }
+                pressed && dock.hits_start(x, y)
+            });
+            if start == Some(true) {
+                start::toggle(window);
+            }
             // Sliding off an icon before letting go cancels the click.
             if let Some((index, item)) = item_at(lparam)
                 && pressed == Some(index)
             {
+                start::close(window, true);
                 click(window, index, item);
             }
         }
         WM_MBUTTONUP => {
             if let Some((index, item)) = item_at(lparam) {
+                start::close(window, true);
                 launch(index, &item);
             }
         }

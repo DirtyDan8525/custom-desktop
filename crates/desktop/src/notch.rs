@@ -11,7 +11,7 @@ use cd_core::live::batteries::Battery;
 use cd_core::notch::{Notch, View};
 use cd_core::notch_layout::{Hit, Layout, Part, Rect, Tile, VolumeRow, solve};
 use cd_core::notch_style::{Item, NotchStyle};
-use cd_core::screen;
+use cd_core::{monitors, screen};
 use cd_win::battery::BatteryWatch;
 use cd_win::bluetooth::{Bluetooth, Devices};
 use cd_win::media::{Button, Media, Playing};
@@ -43,7 +43,7 @@ use windows::core::{PCWSTR, Result, w};
 
 use crate::apps::Picture;
 use crate::notch_view::{Data, FLOW, NotchView};
-use crate::{app, clock, cover, fullscreen, monitor, report, sample};
+use crate::{app, clock, cover, fullscreen, monitor, report, sample, studio};
 
 const CLASS: PCWSTR = w!("CustomDesktop.Notch");
 /// A background thread left something in `NEWS`.
@@ -86,6 +86,8 @@ struct Window {
     data: Data,
     layout: Layout,
     screen: monitor::Screen,
+    /// Sliding out of a screen until then, to come back on another one.
+    leaving: Option<Instant>,
     /// The real size of the window, which is bigger than the notch while that shrinks.
     size: (i32, i32),
     settle_at: Option<Instant>,
@@ -157,11 +159,12 @@ pub fn open(module: HINSTANCE, style: &NotchStyle) -> Result<()> {
         view: Some(view),
         data: Data::default(),
         layout: Layout::default(),
-        screen: monitor::primary().unwrap_or(monitor::Screen {
+        screen: fullscreen::screen(monitors::Part::Notch).unwrap_or(monitor::Screen {
             whole: RECT::default(),
             free: RECT::default(),
             scale: 1.0,
         }),
+        leaving: None,
         size: (0, 0),
         settle_at: None,
         mouse: None,
@@ -186,7 +189,7 @@ pub fn open(module: HINSTANCE, style: &NotchStyle) -> Result<()> {
     }
     notch.data.read_clock();
     notch.watch_what_is_needed();
-    notch.notch.set_fullscreen(Instant::now(), fullscreen::is_on());
+    notch.notch.set_fullscreen(Instant::now(), fullscreen::is_hidden(monitors::Part::Notch));
     notch.update();
     NOTCH.set(Some(notch));
     Ok(())
@@ -234,12 +237,15 @@ pub fn rebuild() {
     });
 }
 
-pub fn fullscreen_changed() {
+/// A game started or ended somewhere, so the notch may have to go to another screen or hide.
+pub fn change_screen() {
     with(|notch| {
-        if notch.notch.set_fullscreen(Instant::now(), fullscreen::is_on()) {
-            notch.mouse = None;
-            notch.data.read_clock();
-            notch.update();
+        if notch.notch.set_fullscreen(Instant::now(), fullscreen::is_hidden(monitors::Part::Notch)) {
+            (notch.mouse, notch.leaving) = (None, None);
+            notch.find_screen();
+            notch.redraw();
+        } else {
+            notch.go();
         }
     });
 }
@@ -327,16 +333,56 @@ impl Window {
     }
 
     fn redraw(&mut self) {
-        // While screens are being switched there may be none. Windows tells us again after that.
-        if let Some(screen) = monitor::primary() {
-            self.screen = screen;
+        if self.go() {
+            return;
         }
+        self.find_screen();
         self.data.read_clock();
         if let Some(view) = &self.view {
             view.color();
         }
         self.size = (0, 0);
         self.update();
+    }
+
+    /// While screens are being switched there may be none. Windows tells us again after that.
+    fn find_screen(&mut self) {
+        if let Some(screen) = fullscreen::screen(monitors::Part::Notch) {
+            self.screen = screen;
+        }
+    }
+
+    /// Starts to slide out if the notch has to go to another screen. Returns whether it is on its way.
+    fn go(&mut self) -> bool {
+        let Some(screen) = fullscreen::screen(monitors::Part::Notch) else { return false };
+        if self.leaving.is_some() {
+            return true;
+        }
+        if screen.whole == self.screen.whole || self.notch.view() == View::Hidden {
+            return false;
+        }
+        let now = Instant::now();
+        self.mouse = None;
+        self.notch.cursor_left(now);
+        if !studio::moves() || !fullscreen::is_there(monitor::edges(&self.screen.whole)) {
+            self.leaving = Some(now);
+        } else if let Some(view) = &self.view {
+            view.slide(None, -(self.size.1 as f32));
+            self.leaving = Some(now + FLOW);
+        }
+        self.schedule();
+        self.leaving.is_some()
+    }
+
+    /// The notch is above the edge of the old screen.
+    fn arrive(&mut self) {
+        self.leaving = None;
+        let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
+        self.find_screen();
+        self.redraw();
+        if let Some(view) = &self.view {
+            view.slide(Some(-(self.size.1 as f32)), 0.0);
+        }
     }
 
     /// Works out what to show, draws it, and makes the window fit.
@@ -468,7 +514,8 @@ impl Window {
         let progress = self.data.playing.as_ref().and_then(|playing| playing.progress);
         let song =
             self.progress_bar().and_then(|bar| progress?.next_step(now, (bar.width * self.scale()) as u32));
-        let next = [minute, song, self.settle_at, self.notch.next_wake()].into_iter().flatten().min();
+        let next =
+            [minute, song, self.settle_at, self.leaving, self.notch.next_wake()].into_iter().flatten().min();
         unsafe {
             match next {
                 Some(at) => {
@@ -485,6 +532,9 @@ impl Window {
     fn woke_up(&mut self) {
         self.read_news();
         let now = Instant::now();
+        if self.leaving.is_some_and(|at| at <= now) {
+            self.arrive();
+        }
         if self.settle_at.is_some_and(|at| at <= now) {
             self.settle_at = None;
             if let Some(view) = &mut self.view {

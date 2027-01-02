@@ -12,6 +12,7 @@ pub mod lists;
 pub mod live;
 pub mod logfile;
 pub mod marker;
+pub mod monitors;
 pub mod notch;
 pub mod notch_layout;
 pub mod notch_style;

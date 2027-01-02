@@ -30,22 +30,43 @@ pub struct Seen {
     pub on_top: bool,
 }
 
-/// `windows` go from front to back. Only the one in front on this screen counts, so a game on
-/// another screen changes nothing, and neither does clicking there while the game runs here.
-pub fn is_covered(screen: Edges, windows: &[Seen]) -> bool {
-    for window in windows {
+/// What a game or a film does to a screen, from best to worst for the dock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Busy {
+    /// Nothing fills it.
+    Free,
+    /// Something fills it, but a smaller window is in front of that.
+    Behind,
+    Covered,
+}
+
+/// `windows` go from front to back. Only those on this screen count, so a game on another screen
+/// changes nothing, and neither does clicking there while the game runs here. Also says which
+/// window it is, by its number.
+pub fn how_busy(screen: Edges, windows: &[(isize, Seen)]) -> (Busy, Option<isize>) {
+    let mut busy = Busy::Covered;
+    for (number, window) in windows {
         let [left, top, right, bottom] = window.place;
         let covers = left <= screen[0] && top <= screen[1] && right >= screen[2] && bottom >= screen[3];
         if covers && !window.maximized {
-            return true;
+            return (busy, Some(*number));
         }
         let (x, y) = (left.midpoint(right), top.midpoint(bottom));
         let here = x >= screen[0] && x < screen[2] && y >= screen[1] && y < screen[3];
+        if here && window.maximized {
+            break;
+        }
         if here && !window.on_top {
-            return false;
+            busy = Busy::Behind;
         }
     }
-    false
+    (Busy::Free, None)
+}
+
+/// Whether a game or a film is in front on this screen.
+pub fn is_covered(screen: Edges, windows: &[Seen]) -> bool {
+    let windows: Vec<_> = windows.iter().map(|window| (0, *window)).collect();
+    how_busy(screen, &windows).0 == Busy::Covered
 }
 
 #[cfg(test)]

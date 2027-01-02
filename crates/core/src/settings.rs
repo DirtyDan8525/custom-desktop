@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::monitors;
 use crate::notch_style::{Item, Items, NotchStyle};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -19,6 +20,8 @@ pub struct Settings {
     pub dock: Dock,
     pub start: Start,
     pub notch: NotchStyle,
+    /// Which monitors they go to, best first.
+    pub monitors: monitors::Order,
 }
 
 /// Shared by everything we draw, so the dock, notch and widgets always match.
@@ -78,6 +81,7 @@ impl Default for Settings {
             dock: Dock::default(),
             start: Start::default(),
             notch: NotchStyle::default(),
+            monitors: monitors::Order::default(),
         }
     }
 }
@@ -106,6 +110,8 @@ impl Default for Dock {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Start {
+    /// Show the button that opens our Start menu, at the left end of the dock.
+    pub button: bool,
     /// Open our Start menu with the Windows key. Off, the key belongs to Windows.
     pub windows_key: bool,
     /// Show pinned apps. Off hides them without forgetting them.
@@ -116,7 +122,7 @@ pub struct Start {
 
 impl Default for Start {
     fn default() -> Self {
-        Self { windows_key: false, show_pinned: true, pinned: Vec::new() }
+        Self { button: true, windows_key: false, show_pinned: true, pinned: Vec::new() }
     }
 }
 

@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use cd_core::monitors::{self, Monitor, Part};
 use cd_core::settings::Settings;
 use cd_core::{dock, tint};
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -19,6 +20,7 @@ const WINDOWS_FONT: &str = "Same as Windows";
 
 pub struct View {
     pub wallpaper: tint::Color,
+    pub monitors: Vec<Monitor>,
     pages: Rc<VecModel<PageView>>,
     rows: Vec<Shown>,
     /// What can be picked as a font. The first is the one of Windows.
@@ -50,7 +52,7 @@ impl View {
         window.global::<Actions>().set_swatches(ModelRc::new(swatches));
         window.set_time("10:24".into());
         window.set_date("Thu, Jun 12".into());
-        Self { wallpaper: tint::NEUTRAL, pages, rows, fonts }
+        Self { wallpaper: tint::NEUTRAL, monitors: Vec::new(), pages, rows, fonts }
     }
 
     pub fn set_fonts(&self, names: Vec<String>) {
@@ -120,6 +122,28 @@ impl View {
                     }
                 }
             }
+            RowKind::Monitors => {
+                let sorted = monitors_in_order(settings, key, &self.monitors);
+                new.chips_on = sorted.len() as i32;
+                let place = |chip: &Chip| sorted.iter().position(|known| *known.name == *chip.name);
+                let same = shown.chips.row_count() == sorted.len()
+                    && shown.chips.iter().all(|c| place(&c).is_some());
+                if !same {
+                    let chips = sorted.iter().map(|known| Chip {
+                        name: known.name.as_str().into(),
+                        on: true,
+                        ..Chip::default()
+                    });
+                    shown.chips.set_vec(chips.collect::<Vec<_>>());
+                }
+                // Each chip keeps its number, so that it slides to its new place.
+                for (index, chip) in shown.chips.iter().enumerate() {
+                    let at = place(&chip).unwrap_or_default() as i32;
+                    if at != chip.place || !same {
+                        shown.chips.set_row_data(index, Chip { place: at, ..chip });
+                    }
+                }
+            }
             RowKind::Color => {
                 let text = value.as_str().unwrap_or_default();
                 let own = tint::parse(text);
@@ -133,6 +157,22 @@ impl View {
         if new != old {
             shown.group.set_row_data(shown.place, new);
         }
+    }
+
+    /// What to write when this chip of a list of monitors goes to another place.
+    pub fn move_monitor(
+        &self,
+        settings: &Settings,
+        key: &str,
+        index: usize,
+        place: usize,
+    ) -> Option<Vec<String>> {
+        let chip = self.rows.iter().find(|shown| shown.row.key == key)?.chips.row_data(index)?;
+        let mut sorted = monitors_in_order(settings, key, &self.monitors);
+        let from = sorted.iter().position(|known| *known.name == *chip.name)?;
+        let moved = sorted.remove(from);
+        sorted.insert(place.min(sorted.len()), moved);
+        (from != place).then(|| sorted.into_iter().map(|known| known.write).collect())
     }
 
     fn scene(&self, settings: &Settings) -> Scene {
@@ -187,6 +227,9 @@ fn build(page: &'static Page, rows: &mut Vec<Shown>, fonts: &Rc<VecModel<SharedS
             let names =
                 offered(row.key).iter().map(|(_, name)| Chip { name: (*name).into(), ..Default::default() });
             let chips = Rc::new(names.collect::<VecModel<_>>());
+            if matches!(row.kind, RowKind::Monitors) {
+                chips.clear();
+            }
             let mut view = RowView {
                 key: row.key.into(),
                 title: row.title.into(),
@@ -209,7 +252,7 @@ fn build(page: &'static Page, rows: &mut Vec<Shown>, fonts: &Rc<VecModel<SharedS
                     view.options = fonts.clone().into();
                     Kind::Font
                 }
-                RowKind::Items => Kind::Items,
+                RowKind::Items | RowKind::Monitors => Kind::Items,
                 RowKind::Color => Kind::Color,
             };
             model.push(view);
@@ -219,6 +262,45 @@ fn build(page: &'static Page, rows: &mut Vec<Shown>, fonts: &Rc<VecModel<SharedS
     });
     let groups = ModelRc::new(groups.collect::<VecModel<_>>());
     PageView { title: page.title.into(), groups, changed: false }
+}
+
+#[derive(Debug, PartialEq)]
+struct Entry {
+    /// Different for each.
+    name: String,
+    /// For the settings file.
+    write: String,
+}
+
+/// Those in the file, also when they are switched off, and then all others.
+fn monitors_in_order(settings: &Settings, key: &str, monitors: &[Monitor]) -> Vec<Entry> {
+    let order = &settings.monitors;
+    let (part, written) = match key {
+        "monitors.dock" => (Part::Dock, &order.dock),
+        _ => (Part::Notch, &order.notch),
+    };
+    let (found, left) = order.find(part, monitors);
+    let listed = written.iter().zip(found).filter(|(wish, _)| !wish.trim().is_empty());
+    let mut entries: Vec<Entry> = Vec::new();
+    let all =
+        listed.map(|(wish, found)| (Some(wish), found)).chain(left.into_iter().map(|m| (None, Some(m))));
+    for (wish, monitor) in all {
+        let id = monitor.map_or(wish.map_or("", |wish| wish.trim()), |monitor| &monitor.id);
+        let name = match monitor {
+            Some(monitor) if !monitor.name.is_empty() => &monitor.name,
+            _ => monitors::model(id).unwrap_or(id),
+        };
+        let twins = entries.iter().filter(|other| other.name.starts_with(name)).count();
+        entries.push(Entry {
+            name: if twins == 0 { name.into() } else { format!("{name} ({})", twins + 1) },
+            write: match (wish, monitor) {
+                (Some(wish), _) => wish.clone(),
+                (None, Some(monitor)) => monitors::label(monitor, monitors).into(),
+                (None, None) => continue,
+            },
+        });
+    }
+    entries
 }
 
 /// The names of the notch items in this list, without any we do not know.
@@ -264,6 +346,30 @@ mod tests {
         let text = explain(&problem);
         assert!(text.starts_with("The settings file has a mistake on line 2: "), "{text}");
         assert!(!text.contains('\n'));
+    }
+
+    #[test]
+    fn monitors_keep_their_order_and_their_names() {
+        let monitor = |id: &str, name: &str, left: i32, primary: bool| Monitor {
+            id: format!(r"\\?\DISPLAY#{id}#{left}#x"),
+            name: name.into(),
+            area: [left, 0, left + 1920, 1080],
+            primary,
+        };
+        let there = [
+            monitor("A", "One", 0, true),
+            monitor("B", "Two", 1920, false),
+            monitor("B", "Two", 3840, false),
+        ];
+        let names = |file: &str| {
+            let settings = Settings::parse(file).unwrap();
+            let sorted = monitors_in_order(&settings, "monitors.dock", &there);
+            sorted.into_iter().map(|entry| entry.name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(""), ["One", "Two", "Two (2)"]);
+        assert_eq!(names("[monitors]\ndock = ['Off', 'two', 'one']"), ["Off", "Two", "One", "Two (2)"]);
+        let sorted = monitors_in_order(&Settings::default(), "monitors.dock", &there);
+        assert_eq!([&sorted[0].write, &sorted[2].write], ["One", &there[2].id]);
     }
 
     #[test]

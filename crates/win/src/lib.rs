@@ -14,6 +14,7 @@ pub mod instance;
 pub mod live;
 pub mod location;
 pub mod media;
+pub mod monitors;
 pub mod previews;
 pub mod quiet;
 pub mod radios;

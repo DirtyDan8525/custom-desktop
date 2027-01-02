@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use cd_core::lists::{Attempt, Device, Network, Networks, Speaker};
 use cd_core::live::batteries::Battery;
+use cd_core::monitors::Monitor;
 use cd_core::notch::Song;
 use cd_core::progress::{Report, Tracker};
 use cd_win::bluetooth::Devices;
@@ -21,6 +22,21 @@ static ON: LazyLock<bool> = LazyLock::new(|| std::env::var_os("CUSTOM_DESKTOP_SA
 
 pub fn is_on() -> bool {
     *ON
+}
+
+/// With `CUSTOM_DESKTOP_SPLIT` set, one monitor counts as two, side by side.
+static SPLIT: LazyLock<bool> = LazyLock::new(|| std::env::var_os("CUSTOM_DESKTOP_SPLIT").is_some());
+
+pub fn is_split() -> bool {
+    *SPLIT
+}
+
+pub fn split(monitors: Vec<Monitor>) -> Vec<Monitor> {
+    let [only] = &monitors[..] else { return monitors };
+    let [left, top, right, bottom] = only.area;
+    let middle = left.midpoint(right);
+    let half = |name: &str, area, primary| Monitor { id: name.into(), name: name.into(), area, primary };
+    vec![half("Left", [left, top, middle, bottom], true), half("Right", [middle, top, right, bottom], false)]
 }
 
 pub fn fill(data: &mut Data) {
