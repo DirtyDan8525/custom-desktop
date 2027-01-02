@@ -1,0 +1,16 @@
+name: Try widgets
+on: { push: { branches: [try/widgets] } }
+permissions: { contents: read }
+concurrency: { group: try, cancel-in-progress: true }
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p cd-win --lib --locked -- secret local_time
+      - run: cargo build -p custom-desktop -p custom-desktop-guard --release --locked
+      - run: cargo build --release --locked -p cd-win --example player
+      - shell: pwsh
+        run: ./tests/widgets.ps1
