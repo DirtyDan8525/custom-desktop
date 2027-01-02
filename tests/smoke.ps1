@@ -179,7 +179,9 @@ Start-Sleep 2
 function Dock-High { $d = Dock-Rect; $d.B - $d.T }
 function Menu-Open { (Dock-High) -gt 300 }
 function Menu-Closed { (Dock-High) -lt 150 }
-function Start-Click { $d = Dock-Rect; $half = [int](($d.B - $d.T - 12) / 2); [Ui]::Click($d.L + $half, $d.B - 12 - $half); [Ui]::SetCursorPos(5, 300) | Out-Null }
+$half = [int](((Dock-High) - 12) / 2)
+# The dock does not move when the menu opens around it.
+function Start-Click { $d = Dock-Rect; if (Menu-Closed) { $script:button = $d.L + $half }; [Ui]::Click($script:button, $d.B - 12 - $half); [Ui]::SetCursorPos(5, 300) | Out-Null }
 function Type-Keys([string]$Keys) { [Windows.Forms.SendKeys]::SendWait($Keys); Start-Sleep -Milliseconds 700 }
 function Front-Name { $w = [Ui]::GetForegroundWindow(); (Get-Process | Where-Object { $_.MainWindowHandle -eq $w } | Select-Object -First 1).Name }
 # What moves over a bigger area, each picture at a third of its size.

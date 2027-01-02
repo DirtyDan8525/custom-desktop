@@ -17,6 +17,7 @@ use windows::core::{Interface, Result};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::apps::Picture;
+use crate::glass;
 use crate::pen::{Fonts, Pen, Side, Style, light};
 use crate::studio::{Studio, white};
 
@@ -192,10 +193,12 @@ impl StartView {
         let root = compositor.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(whole)?;
         root.SetOpacity(0.0)?;
-        // The names are small, so the glass gets a little darker below them.
+        // The names are small, so the glass gets a little darker below them, and a lot when the
+        // windows behind it can be read.
+        let dark = if glass::is_blurred() { 72 } else { 165 };
         let shade = compositor.CreateSpriteVisual()?;
         shade.SetRelativeSizeAdjustment(whole)?;
-        shade.SetBrush(&compositor.CreateColorBrushWithColor(Color { A: 72, R: 0, G: 0, B: 0 })?)?;
+        shade.SetBrush(&compositor.CreateColorBrushWithColor(Color { A: dark, R: 0, G: 0, B: 0 })?)?;
         root.Children()?.InsertAtTop(&shade)?;
 
         // The search field rides on the upper edge of the glass.
@@ -521,12 +524,12 @@ fn draw_home(pen: &Pen<'_>, panel: &Panel, unit: impl Fn(Place) -> Rect) -> Resu
         };
         let Rect { x, y, width, height } = unit(place);
         let place = Rect::new(x + 10.0, y + 3.0, width - 20.0, height - 3.0);
-        pen.text(name, Style::Small, Side::Left, &place, light(0.62))?;
+        pen.text(name, Style::Normal, Side::Left, &place, light(0.62))?;
     }
     for (index, item) in panel.items().iter().enumerate() {
         let Rect { x, y, width, height } = unit(panel.item_rect(index));
         let place = Rect::new(x + 7.0, y + height - NAME + 2.0, width - 14.0, NAME - 6.0);
-        pen.text(&item.name, Style::Small, Side::Middle, &place, light(0.95))?;
+        pen.text(&item.name, Style::Normal, Side::Middle, &place, light(0.95))?;
     }
     Ok(())
 }
@@ -544,7 +547,7 @@ fn draw_results(pen: &Pen<'_>, panel: &Panel, unit: impl Fn(Place) -> Rect) -> R
             light(1.0),
         )?;
         let end = Rect::new(x + width - 84.0, y, 70.0, height);
-        pen.text(what, Style::Small, Side::Right, &end, light(0.5))?;
+        pen.text(what, Style::Normal, Side::Right, &end, light(0.5))?;
     }
     Ok(())
 }
@@ -552,6 +555,6 @@ fn draw_results(pen: &Pen<'_>, panel: &Panel, unit: impl Fn(Place) -> Rect) -> R
 fn draw_message(pen: &Pen<'_>, view: &Rect, title: &str, more: &str) -> Result<()> {
     let middle = view.y + view.height / 2.0;
     let line = |y: f32, height: f32| Rect::new(view.x, middle + y, view.width, height);
-    pen.text(title, Style::Strong, Side::Middle, &line(-22.0, 20.0), light(0.9))?;
-    pen.text(more, Style::Small, Side::Middle, &line(0.0, 20.0), light(0.6))
+    pen.text(title, Style::Found, Side::Middle, &line(-22.0, 20.0), light(0.9))?;
+    pen.text(more, Style::Normal, Side::Middle, &line(0.0, 20.0), light(0.6))
 }

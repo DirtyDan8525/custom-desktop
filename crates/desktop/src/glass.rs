@@ -117,6 +117,11 @@ pub fn decide() -> bool {
     before.map(|(blur, _)| blur) != Some(blur)
 }
 
+/// Whether what is behind the glass is blurred right now.
+pub fn is_blurred() -> bool {
+    BLUR.get().is_some_and(|(blur, _)| blur)
+}
+
 fn allow_blur(window: HWND, on: bool) {
     let on = BOOL::from(on);
     let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), 4) };
@@ -196,7 +201,7 @@ impl Glass {
     /// `darker` adds some black, from 0 to 1, for small text that must stay readable.
     pub fn color(&self, darker: f32) -> Result<()> {
         let (color, strength) = (COLOR.get(), LOOK.with_borrow(|look| look.glass_strength));
-        let blur = BLUR.get().is_some_and(|(blur, _)| blur);
+        let blur = is_blurred();
         if blur {
             self.backdrop.SetBrush(&self.studio.compositor.CreateHostBackdropBrush()?)?;
         } else {
