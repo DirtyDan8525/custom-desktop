@@ -190,7 +190,7 @@ mod tests {
     fn stays_small() {
         let mut history = History::new(Limits { entries: 3, bytes: 100, one: 60 });
         assert!(!history.add(picture(61)));
-        ["a", "b", "c", "d"].map(|copied| history.add(text(copied)));
+        ["a", "b", "c", "d"].into_iter().for_each(|copied| drop(history.add(text(copied))));
         assert_eq!(texts(&history), ["d", "c", "b"]);
         history.add(picture(50));
         assert_eq!(texts(&history), ["picture", "d", "c"]);

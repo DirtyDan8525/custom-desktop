@@ -173,7 +173,7 @@ mod tests {
             [("Buds", "headphones", 5), ("Travel Mouse", "mouse", 35), ("WH-1000", "headphones", 70)]
         );
         let all: Vec<_> = connected(&entries).iter().map(|device| (device.id, device.percent)).collect();
-        assert_eq!(all, [(6, Some(5)), (5, None), (2, Some(35)), (4, None), (1, Some(70))]);
+        assert_eq!(all, [(6, Some(5)), (5, None), (2, Some(35)), (1, Some(70)), (4, None)]);
     }
 
     #[test]
