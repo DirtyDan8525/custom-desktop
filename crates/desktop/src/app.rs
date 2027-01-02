@@ -329,6 +329,21 @@ pub fn open_settings() {
     }
 }
 
+pub fn open_windows_settings() {
+    let page = w!("ms-settings:");
+    let opened =
+        unsafe { ShellExecuteW(None, w!("open"), page, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    match opened.0 as isize {
+        33.. => log::info!("Windows settings opened"),
+        code => log::error!("could not open the Windows settings: {code}"),
+    }
+}
+
+/// The same menu as the icon next to the clock, where the mouse is.
+pub fn show_menu() {
+    let _ = unsafe { PostMessageW(main_window(), tray::CLICKED, WPARAM(0), LPARAM(WM_RBUTTONUP as isize)) };
+}
+
 fn choose(window: HWND, choice: Choice) {
     let Some(paths) = STATE.with_borrow(|state| state.as_ref().map(|state| state.paths.clone())) else {
         return;
