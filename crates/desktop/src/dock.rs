@@ -658,6 +658,8 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         WM_RBUTTONUP => {
             if let Some((index, item)) = item_at(lparam) {
                 menu(window, index, item);
+            } else {
+                crate::app::show_menu();
             }
         }
         WM_TIMER if wparam.0 == REFRESH_TIMER => {

@@ -71,6 +71,7 @@ public static class Ui {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettingsW(ref Mode m, int f);
   public static int Resolution(int w, int h) { var m = new Mode(); m.Size = (short)Marshal.SizeOf(typeof(Mode)); m.Width = w; m.Height = h; m.Fields = 0x180000; return ChangeDisplaySettingsW(ref m, 0); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+  public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(8,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(16,0,0,0,IntPtr.Zero); }
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4,0,0,0,IntPtr.Zero); }
 }
 "@
@@ -179,14 +180,22 @@ Frames "frames-notch" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 90 }
 Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
 Start-Sleep 1
 Notch-Shot "notch-open"
+[Ui]::Click($middle + 134, 26)
+Wait-Until "the wheel opens the settings of Windows" { Log-Has desktop "Windows settings opened" }
+Start-Sleep 3
+Get-Process SystemSettings, ApplicationFrameHost -ErrorAction SilentlyContinue | Stop-Process -Force
 $settings = Join-Path $Bin "custom-desktop-settings.exe"
 $borrowed = -not (Test-Path $settings)
 if ($borrowed) { Copy-Item "$env:SystemRoot/System32/whoami.exe" $settings }
-[Ui]::Click($middle + 134, 26)
-Wait-Until "the wheel opens the settings" { Log-Has desktop "settings opened" }
+[Ui]::RightClick($middle, 10)
+Start-Sleep 1
+Notch-Shot "notch-menu"
+[Windows.Forms.SendKeys]::SendWait("{DOWN}{ENTER}")
+Wait-Until "a right-click leads to our own settings" { Log-Has desktop "INFO  settings opened" }
 if ($borrowed) { Start-Sleep 1; Remove-Item $settings }
 [Ui]::SetCursorPos(200, 400) | Out-Null
 Wait-Until "it closes when the mouse leaves" { (Notch-High) -eq $rest }
+$front = [Ui]::GetForegroundWindow()
 [Ui]::Click($middle, 10); [Ui]::SetCursorPos(200, 400) | Out-Null
 Start-Sleep 2
 if ((Notch-High) -le $rest) { throw "a click did not keep the notch open" }
@@ -214,12 +223,14 @@ Set-Content "$data/settings.toml" ""
 Wait-Until "the notch rests again" { (Notch-High) -eq $rest }
 cargo build -q --release --locked -p cd-win --example player
 $player = Start-Process "$Bin/examples/player.exe" -PassThru -NoNewWindow
-if (Log-Has desktop "do not disturb is on") { Write-Host "do not disturb is on, so no song pops up"; Start-Sleep 3 } else {
-    Wait-Until "a new song pops up" { (Notch-High) -gt $rest }
-    Start-Sleep -Milliseconds 700
-    Notch-Shot "notch-song"
-    Wait-Until "and fades back" { (Notch-High) -eq $rest }
-}
+foreach ($i in 1..2000) { if ((Notch-High) -gt $rest) { break }; Start-Sleep -Milliseconds 5 }
+Frames "frames-song" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 70 }
+Wait-Until "a new song pops up, also with do not disturb ($(Log-Has desktop 'do not disturb is on'))" { (Notch-High) -gt $rest }
+Start-Sleep -Milliseconds 400
+Notch-Shot "notch-song"
+Start-Sleep -Milliseconds 1600
+Frames "frames-song-over" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 70 }
+Wait-Until "and fades back" { (Notch-High) -eq $rest }
 [Ui]::SetCursorPos($middle, 10) | Out-Null
 Wait-Until "resting on it opens the small player" { (Notch-High) -gt $rest * 2 }
 Start-Sleep 1
