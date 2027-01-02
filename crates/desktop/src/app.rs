@@ -198,6 +198,7 @@ fn save_pins(pins: Vec<String>) {
 }
 
 fn apply(settings: &Settings) {
+    studio::set_font(&settings.look.font);
     glass::set_look(&settings.look);
     glass::decide();
     match (settings.dock.enabled, dock::is_open()) {

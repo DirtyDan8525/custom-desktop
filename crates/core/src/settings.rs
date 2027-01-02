@@ -31,6 +31,8 @@ pub struct Look {
     /// `"auto"` blurs what is behind the glass whenever Windows can. `"blur"` always tries to, and
     /// `"simple"` is plain see-through glass.
     pub glass: GlassMode,
+    /// `"auto"` is the font of Windows. Or the name of any installed font.
+    pub font: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +82,7 @@ impl Default for Settings {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { glass_color: "auto".into(), glass_strength: 45, glass: GlassMode::Auto }
+        Self { glass_color: "auto".into(), glass_strength: 45, glass: GlassMode::Auto, font: "auto".into() }
     }
 }
 

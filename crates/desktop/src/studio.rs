@@ -52,6 +52,8 @@ pub const GRAPHICS_LOST: u32 = WM_APP + 3;
 
 thread_local! {
     static STUDIO: RefCell<Weak<Studio>> = const { RefCell::new(Weak::new()) };
+    /// From the settings. Empty is the one of Windows.
+    static FONT: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 pub fn white(alpha: u8) -> Color {
@@ -180,6 +182,15 @@ pub fn existing() -> Option<Rc<Studio>> {
     STUDIO.with_borrow(Weak::upgrade)
 }
 
+/// Call before anything draws, and again when the settings changed. Everybody draws again then.
+pub fn set_font(family: &str) {
+    if FONT.replace(family.to_owned()) != family
+        && let Some(studio) = existing()
+    {
+        studio.fonts.choose(family);
+    }
+}
+
 /// Makes a new graphics device after a driver restart. Everybody has to draw again after this.
 pub fn revive() {
     let Some(studio) = existing() else { return };
@@ -204,7 +215,7 @@ impl Studio {
         let device =
             unsafe { compositor.cast::<ICompositorInterop>()?.CreateGraphicsDevice(&graphics.drawing()?)? };
         Ok(Self {
-            fonts: Fonts::new()?,
+            fonts: FONT.with_borrow(|font| Fonts::new(font))?,
             compositor,
             device,
             graphics: RefCell::new(graphics),
