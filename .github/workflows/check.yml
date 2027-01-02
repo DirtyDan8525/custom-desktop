@@ -44,4 +44,5 @@ jobs:
           path: |
             target/release/custom-desktop.exe
             target/release/custom-desktop-guard.exe
+            target/release/custom-desktop-settings.exe
           if-no-files-found: error

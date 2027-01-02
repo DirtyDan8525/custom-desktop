@@ -1,5 +1,6 @@
 //! The few things only Windows can do. Elsewhere the window still opens, to work on how it looks.
 
+#[cfg(windows)]
 pub const TITLE: &str = "Custom Desktop settings";
 
 #[cfg(windows)]

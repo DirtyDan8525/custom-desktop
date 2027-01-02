@@ -43,6 +43,9 @@ public static class Ui {
   public struct Rect { public int L, T, R, B; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+  public struct Point { public int X, Y; }
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
@@ -139,7 +142,7 @@ $borrowed = -not (Test-Path $settings)
 if ($borrowed) { Copy-Item "$env:SystemRoot/System32/whoami.exe" $settings }
 [Ui]::Click($middle + 134, 26)
 Wait-Until "the wheel opens the settings" { Log-Has desktop "settings opened" }
-if ($borrowed) { Start-Sleep 1; Remove-Item $settings }
+if ($borrowed) { Start-Sleep 1; Remove-Item $settings } else { ./tests/settings.ps1 $settings $data; $front = [Ui]::GetForegroundWindow() }
 [Ui]::SetCursorPos(200, 400) | Out-Null
 Wait-Until "it closes when the mouse leaves" { (Notch-High) -eq $rest }
 [Ui]::Click($middle, 10); [Ui]::SetCursorPos(200, 400) | Out-Null

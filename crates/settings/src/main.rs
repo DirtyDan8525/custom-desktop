@@ -241,9 +241,9 @@ fn connect(window: &SettingsWindow, state: &Shared) {
     });
 
     let on = act.clone();
-    actions.on_undo(move || on(&|state| drop(state.store.undo())));
+    actions.on_undo(move || on(&|state| _ = state.store.undo()));
     let on = act.clone();
-    actions.on_redo(move || on(&|state| drop(state.store.redo())));
+    actions.on_redo(move || on(&|state| _ = state.store.redo()));
     let on = act;
     actions.on_reset(move |page| {
         on(&|state| {

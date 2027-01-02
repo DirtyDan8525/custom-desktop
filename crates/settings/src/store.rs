@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use cd_core::settings::Settings;
 use toml_edit::{DocumentMut, Item, Table, Value};
 
+use crate::rows::{PAGES, Page};
+
 /// Changes to one setting this close together are undone together.
 const SAME_CHANGE: Duration = Duration::from_millis(700);
 const MOST_STEPS: usize = 200;
@@ -95,7 +97,10 @@ impl Store {
         let fill = |old: Option<&Value>| {
             let strange = old.and_then(Value::as_array).into_iter().flat_map(|array| array.iter());
             let strange = strange.filter(|entry| !entry.as_str().is_some_and(|name| known.contains(&name)));
-            let strange = strange.map(|entry| entry.clone().decorated("", ""));
+            let strange = strange.cloned().map(|mut entry| {
+                entry.decor_mut().clear();
+                entry
+            });
             names.iter().map(|name| Value::from(*name)).chain(strange).collect::<Value>()
         };
         self.set_with(key, fill, false)
@@ -222,6 +227,7 @@ impl Store {
                 None => (false, self.text.as_str()),
             };
             let mut doc: DocumentMut = body.parse().ok()?;
+            self.modernize(&mut doc);
             let step = plan(&doc);
             if step.is_empty() {
                 return Some(step);
@@ -256,6 +262,25 @@ impl Store {
             }
         }
         None
+    }
+
+    /// The app replaces old defaults in files from its first version when it starts, which could
+    /// undo what is chosen here before that. So what it would do is written down as well.
+    fn modernize(&self, doc: &mut DocumentMut) {
+        let written = doc.get("version").and_then(Item::as_integer).unwrap_or(0);
+        if written >= i64::from(self.settings.version) || !self.settings.dock.pins_imported {
+            return;
+        }
+        for key in PAGES.iter().flat_map(Page::rows).map(|row| row.key) {
+            let from = find(doc, key).cloned();
+            let to = lookup(&self.settings, key).as_ref().and_then(to_edit);
+            // Lists can have entries that this version does not know.
+            let simple = to.as_ref().is_some_and(|to| !to.is_array());
+            if from.is_some() && simple && !same(from.as_ref(), to.as_ref()) {
+                put(doc, &Change { key: key.into(), from, to });
+            }
+        }
+        doc["version"] = toml_edit::value(i64::from(self.settings.version));
     }
 
     /// Puts a finished file in place of the old one, so nobody ever sees half of it. Returns false
@@ -488,10 +513,20 @@ mod tests {
         let mut store = store("reset", text);
         assert!(store.changed(["dock.gap"]) && !store.changed(["dock.enabled"]));
         assert!(store.reset(&["dock.gap", "dock.icon_size", "dock.enabled"]));
-        assert_eq!(on_disk(&store), "[dock]\ngap = 12 # just right\nicon_size = 32\npinned = ['a']\n");
+        assert_eq!(on_disk(&store), "[dock]\ngap = 12 # just right\nicon_size = 44\npinned = ['a']\n");
         assert!(!store.changed(["dock.gap", "dock.icon_size", "dock.enabled"]));
         store.undo();
         assert_eq!(on_disk(&store), text);
+    }
+
+    #[test]
+    fn a_choice_in_a_file_from_the_first_version_is_not_replaced() {
+        let text = "[dock]\nicon_size = 32\ncorner_radius = 16 # old\npins_imported = true\nsecret = 1\n";
+        let mut store = store("first-version", text);
+        store.set("dock.icon_size", 32.into(), false);
+        let dock = Settings::load(store.path()).unwrap().dock;
+        assert_eq!((dock.icon_size, dock.corner_radius), (32, 22));
+        assert!(on_disk(&store).contains("corner_radius = 22 # old") && on_disk(&store).contains("secret"));
     }
 
     #[test]

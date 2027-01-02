@@ -53,7 +53,20 @@ pub const PAGES: &[Page] = &[
                 row("dock.corner_radius", "Corner radius", "", px(0, 48)),
                 row("dock.gap", "Gap", "Space between the dock and the screen edge", px(0, 64)),
             ],
-            &[row("dock.reserve_space", "Keep windows above the dock", "Off lets them go behind it", Toggle)],
+            &[
+                row(
+                    "dock.auto_hide",
+                    "Hide when a window needs the space",
+                    "Touch the edge of the screen to bring it back",
+                    Toggle,
+                ),
+                row(
+                    "dock.reserve_space",
+                    "Keep maximized windows above the dock",
+                    "Leaves a strip of wallpaper around it",
+                    Toggle,
+                ),
+            ],
         ],
     },
     Page {
@@ -67,7 +80,12 @@ pub const PAGES: &[Page] = &[
                 row("notch.corner_radius", "Corner radius", "", px(0, 40)),
             ],
             &[
-                row("notch.resting", "Always visible", "Drag to change the order", Items),
+                row(
+                    "notch.resting",
+                    "Always visible",
+                    "Click to add or remove, drag to change the order",
+                    Items,
+                ),
                 row("notch.expanded", "When you point at it", "Shown from top to bottom", Items),
                 row(
                     "notch.player_on_hover",

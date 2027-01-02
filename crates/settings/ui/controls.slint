@@ -324,9 +324,9 @@ export component Chips inherits Rectangle {
 
         face := Rectangle {
             border-radius: 8px;
-            background: chip.on ? Theme.accent : touch.has-hover ? Theme.hover : transparent;
-            border-width: chip.on ? 0px : 1px;
-            border-color: Theme.well-edge.with-alpha(0.3);
+            background: chip.on ? Theme.accent.transparentize(touch.has-hover ? 0.7 : 0.8) : touch.has-hover ? Theme.hover : transparent;
+            border-width: 1px;
+            border-color: chip.on ? Theme.accent : Theme.well-edge.with-alpha(0.3);
             drop-shadow-blur: dragging ? 10px : 0px;
             drop-shadow-offset-y: dragging ? 3px : 0px;
             drop-shadow-color: dragging ? #00000050 : transparent;
@@ -372,7 +372,8 @@ export component Chips inherits Rectangle {
             text: chip.name;
             font-size: 13px;
             horizontal-alignment: center;
-            color: chip.on ? Theme.on-accent : Theme.quiet;
+            color: chip.on ? Theme.text : Theme.quiet;
+            font-weight: chip.on ? 600 : 400;
             animate color { duration: Theme.quick; }
         }
     }

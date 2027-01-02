@@ -314,7 +314,9 @@ export component SettingsWindow inherits Window {
                     vertical-stretch: 1;
                     for page[i] in root.pages: ScrollView {
                         private property <bool> current: root.page == i;
-                        width: 100%;
+                        // The scroll bar is beside the blocks, not on them.
+                        x: 0;
+                        width: parent.width + 18px;
                         height: 100%;
                         visible: self.opacity > 0;
                         enabled: root.problem == "";
@@ -324,6 +326,7 @@ export component SettingsWindow inherits Window {
                             alignment: start;
                             spacing: 12px;
                             padding-bottom: 24px;
+                            padding-right: 18px;
                             for group in page.groups: Rectangle {
                                 border-radius: 10px;
                                 background: Theme.block;
