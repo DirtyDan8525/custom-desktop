@@ -28,7 +28,7 @@ fn text(units: &[u16]) -> String {
 }
 
 fn hardware() -> Vec<Hardware> {
-    let (mut paths, mut modes) = (Vec::new(), Vec::new());
+    let mut paths = Vec::new();
     // The number can change between the two calls.
     for _ in 0..5 {
         let (mut path_count, mut mode_count) = (0, 0);
@@ -37,7 +37,7 @@ fn hardware() -> Vec<Hardware> {
                 return Vec::new();
             }
             paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
-            modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
             let result = QueryDisplayConfig(
                 QDC_ONLY_ACTIVE_PATHS,
                 &mut path_count,
