@@ -1,0 +1,39 @@
+[package]
+name = "custom-desktop-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cd-core.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
+log.workspace = true
+slint = { version = "1.19", default-features = false, features = [
+  "accessibility",
+  "backend-winit",
+  "compat-1-18",
+  "unstable-winit-030",
+  "renderer-femtovg",
+  "renderer-software",
+  "std",
+] }
+toml.workspace = true
+toml_edit = "0.25"
+
+[target.'cfg(windows)'.dependencies]
+cd-win.workspace = true
+windows = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dwm",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
+
+[lints]
+workspace = true
