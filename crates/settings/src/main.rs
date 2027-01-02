@@ -120,11 +120,13 @@ fn load_slowly(window: &SettingsWindow, state: &Shared) {
         let found = platform::wallpaper().and_then(|path| preview::Wallpaper::load(&path));
         let wallpaper = found.unwrap_or_else(preview::Wallpaper::plain);
         let fonts = platform::fonts();
+        let monitors = platform::monitors();
         let _ = weak.upgrade_in_event_loop(move |window| {
             window.set_sharp(view::picture(&wallpaper.sharp));
             window.set_blurred(view::picture(&wallpaper.blurred));
             if let Some(state) = STATE.take() {
                 state.borrow_mut().view.wallpaper = wallpaper.color;
+                state.borrow_mut().view.monitors = monitors;
                 state.borrow().view.set_fonts(fonts);
                 show(&window, &state);
             }
@@ -198,9 +200,20 @@ fn connect(window: &SettingsWindow, state: &Shared) {
         state.store.separate();
         state.store.set_items(key, &names, &NOTCH_ITEMS.map(|(name, _)| name));
     };
+    let move_monitor = |state: &mut State, key: &str, index: i32, place: i32| {
+        let (index, place) = (index as usize, place.max(0) as usize);
+        if let Some(names) = state.view.move_monitor(state.store.settings(), key, index, place) {
+            state.store.separate();
+            state.store.set(key, names.into_iter().collect(), false);
+        }
+    };
+    let is_monitors = |key: &str| key.starts_with("monitors.");
     let on = act.clone();
     actions.on_chip(move |key, index| {
         on(&|state| {
+            if is_monitors(&key) {
+                return move_monitor(state, &key, index, 0);
+            }
             let name = NOTCH_ITEMS[index as usize].0;
             let mut names = view::items(state.store.settings(), &key);
             match names.iter().position(|known| *known == name) {
@@ -213,6 +226,9 @@ fn connect(window: &SettingsWindow, state: &Shared) {
     let on = act.clone();
     actions.on_move_chip(move |key, index, place| {
         on(&|state| {
+            if is_monitors(&key) {
+                return move_monitor(state, &key, index, place);
+            }
             let name = NOTCH_ITEMS[index as usize].0;
             let before = view::items(state.store.settings(), &key);
             let mut names = before.clone();

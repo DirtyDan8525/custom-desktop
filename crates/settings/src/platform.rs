@@ -123,6 +123,8 @@ mod windows_only {
         }
     }
 
+    pub use cd_win::monitors::list as monitors;
+
     pub fn app_is_running() -> bool {
         unsafe { FindWindowW(WINDOW_CLASS, PCWSTR::null()) }.is_ok()
     }
@@ -150,6 +152,8 @@ pub use elsewhere::*;
 mod elsewhere {
     use std::path::{Path, PathBuf};
 
+    use cd_core::monitors::Monitor;
+
     pub fn only_one() -> Option<()> {
         Some(())
     }
@@ -168,6 +172,16 @@ mod elsewhere {
 
     pub fn wallpaper() -> Option<PathBuf> {
         std::env::var_os("WALLPAPER").map(PathBuf::from)
+    }
+
+    pub fn monitors() -> Vec<Monitor> {
+        let monitor =
+            |name: &str, area, primary| Monitor { id: name.into(), name: name.into(), area, primary };
+        vec![
+            monitor("LG 27", [0, 0, 2560, 1440], true),
+            monitor("Acer 24", [320, -1080, 2240, 0], false),
+            monitor("Samsung 24", [-1080, -300, 0, 1620], false),
+        ]
     }
 
     pub fn app_is_running() -> bool {

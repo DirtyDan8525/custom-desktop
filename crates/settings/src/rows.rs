@@ -2,7 +2,7 @@
 //! file, undo and reset all work from this list. Ranges must match what the app accepts, which the
 //! tests check.
 
-use Kind::{Choice, Color, Font, Items, Number, Toggle};
+use Kind::{Choice, Color, Font, Items, Monitors, Number, Toggle};
 
 pub struct Page {
     pub id: &'static str,
@@ -30,6 +30,8 @@ pub enum Kind {
     Choice(&'static [(&'static str, &'static str)]),
     /// Notch contents, in the order they are shown.
     Items,
+    /// The order of the monitors, best first.
+    Monitors,
     /// `"auto"` or `"#rrggbb"`.
     Color,
     /// `"auto"` or the name of an installed font.
@@ -43,6 +45,8 @@ const fn row(key: &'static str, title: &'static str, note: &'static str, kind: K
 const fn px(low: i64, high: i64) -> Kind {
     Number { low, high, unit: "px" }
 }
+
+const MONITOR_NOTE: &str = "Uses the first one without a game or film on it. Drag to change the order";
 
 pub const PAGES: &[Page] = &[
     Page {
@@ -69,6 +73,7 @@ pub const PAGES: &[Page] = &[
                     Toggle,
                 ),
             ],
+            &[row("monitors.dock", "Monitor", MONITOR_NOTE, Monitors)],
         ],
     },
     Page {
@@ -103,6 +108,7 @@ pub const PAGES: &[Page] = &[
                 ),
                 row("notch.popup_seconds", "Messages stay for", "", Number { low: 1, high: 30, unit: "s" }),
             ],
+            &[row("monitors.notch", "Monitor", MONITOR_NOTE, Monitors)],
         ],
     },
     Page {
@@ -188,6 +194,7 @@ mod tests {
                 Number { low, high, .. } => vec![low.to_string(), high.to_string()],
                 Choice(choices) => choices.iter().map(|(value, _)| format!("\"{value}\"")).collect(),
                 Items => vec!["[]".into(), "[\"volume\", \"clock\"]".into()],
+                Monitors => vec!["[]".into(), "[\"One\", \"Two\"]".into()],
                 Font => vec!["\"auto\"".into(), "\"Comic Sans MS\"".into()],
                 Color => vec!["\"auto\"".into(), "\"#1e3a5f\"".into()],
             };
