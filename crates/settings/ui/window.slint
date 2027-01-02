@@ -1,0 +1,360 @@
+import { ComboBox, Palette, ScrollView, LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { ArrowButton, Button, Chip, Chips, Label, Press, Segments, Slider, Switch } from "controls.slint";
+import { Preview, Scene } from "preview.slint";
+
+export { Theme, Palette }
+
+export enum Kind { toggle, number, choice, items, color, font }
+
+export struct RowView {
+    key: string,
+    title: string,
+    note: string,
+    kind: Kind,
+    on: bool,
+    number: int,
+    low: int,
+    high: int,
+    unit: string,
+    options: [string],
+    chips: [Chip],
+    chips-on: int,
+    color: color,
+    color-text: string,
+}
+
+export struct Group { rows: [RowView] }
+export struct PageView { title: string, groups: [Group], changed: bool }
+export struct Swatch { name: string, color: color }
+
+export global Actions {
+    callback toggle(string, bool);
+    callback number(string, int, bool);
+    callback choose(string, int);
+    callback chip(string, int);
+    callback move-chip(string, int, int);
+    // -1 takes the color from the wallpaper, -2 starts with the one in use.
+    callback swatch(string, int);
+    // Returns false if this is not a color.
+    callback type-color(string, string) -> bool;
+    callback undo();
+    callback redo();
+    callback reset(int);
+    callback open-file();
+    callback start-app();
+    in property <[Swatch]> swatches;
+}
+
+component Row inherits VerticalLayout {
+    in property <RowView> item;
+    private property <bool> own-color: item.kind == Kind.color && item.on;
+    padding-left: 16px;
+    padding-right: 16px;
+    HorizontalLayout {
+        min-height: 54px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            horizontal-stretch: 1;
+            Label { text: root.item.title; overflow: elide; }
+            if root.item.note != "": Label { text: root.item.note; color: Theme.quiet; font-size: 12px; overflow: elide; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 0;
+            if root.item.kind == Kind.toggle: Switch {
+                name: root.item.title;
+                on: root.item.on;
+                toggled(on) => { Actions.toggle(root.item.key, on); }
+            }
+            if root.item.kind == Kind.number: HorizontalLayout {
+                padding-right: 56px;
+                Slider {
+                    width: 220px;
+                    name: root.item.title;
+                    unit: root.item.unit;
+                    value: root.item.number;
+                    low: root.item.low;
+                    high: root.item.high;
+                    moved(value, more) => { Actions.number(root.item.key, value, more); }
+                }
+            }
+            if root.item.kind == Kind.choice: Segments {
+                name: root.item.title;
+                options: root.item.options;
+                index: root.item.number;
+                picked(i) => { Actions.choose(root.item.key, i); }
+            }
+            if root.item.kind == Kind.font: ComboBox {
+                width: 232px;
+                accessible-label: root.item.title;
+                model: root.item.options;
+                // It changes its own index, which would end a normal binding.
+                private property <int> now: root.item.number;
+                init => { self.current-index = self.now; }
+                changed now => { self.current-index = self.now; }
+                selected => { Actions.choose(root.item.key, self.current-index); }
+            }
+            if root.item.kind == Kind.color: Segments {
+                name: root.item.title;
+                options: ["From wallpaper", "My own"];
+                each: 116px;
+                index: root.item.on ? 1 : 0;
+                picked(i) => { Actions.swatch(root.item.key, i == 0 ? -1 : -2); }
+            }
+        }
+    }
+    if root.item.kind == Kind.items: VerticalLayout {
+        padding-bottom: 14px;
+        Chips {
+            name: root.item.title;
+            chips: root.item.chips;
+            on-count: root.item.chips-on;
+            toggled(i) => { Actions.chip(root.item.key, i); }
+            moved(i, place) => { Actions.move-chip(root.item.key, i, place); }
+        }
+    }
+    if root.item.kind == Kind.color: Rectangle {
+        height: root.own-color ? 46px : 0px;
+        opacity: root.own-color ? 1 : 0;
+        visible: self.height > 0px;
+        clip: self.height < 46px;
+        animate height, opacity { duration: Theme.calm; easing: cubic-bezier(0.3, 0, 0.1, 1); }
+        HorizontalLayout {
+            y: 0;
+            height: 32px;
+            spacing: 10px;
+            for swatch[i] in Actions.swatches: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    private property <bool> picked: swatch.color == root.item.color;
+                    accessible-role: radio-button;
+                    accessible-label: swatch.name;
+                    accessible-checkable: true;
+                    accessible-checked: self.picked;
+                    accessible-action-default => { Actions.swatch(root.item.key, i); }
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    border-width: 2px;
+                    border-color: self.picked ? Theme.accent : transparent;
+                    animate border-color { duration: Theme.quick; }
+                    Rectangle {
+                        width: press.hovered && !parent.picked ? 24px : 20px;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: swatch.color;
+                        border-width: 1px;
+                        border-color: #ffffff30;
+                        animate width { duration: Theme.quick; }
+                    }
+                    press := Press { round: 14px; clicked => { Actions.swatch(root.item.key, i); } }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            typed := LineEdit {
+                width: 112px;
+                accessible-label: "Color as #rrggbb";
+                placeholder-text: "#1e3a5f";
+                private property <string> now: root.item.color-text;
+                init => { self.text = self.now; }
+                changed now => { if !self.has-focus || self.text.to-lowercase() != self.now { self.text = self.now; } }
+                edited(text) => { Actions.type-color(root.item.key, text); }
+                accepted(text) => { if !Actions.type-color(root.item.key, text) { self.text = self.now; } }
+            }
+        }
+    }
+}
+
+component Banner inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    callback clicked();
+    border-radius: 8px;
+    background: Theme.dark ? #5b430066 : #fff1cf;
+    accessible-role: AccessibleRole.text;
+    accessible-label: text;
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 14px;
+        spacing: 12px;
+        Label { text: root.text; wrap: word-wrap; font-size: 13px; horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Button { text: root.action; clicked => { root.clicked(); } }
+        }
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <int> index;
+    in property <bool> current;
+    callback clicked();
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: current;
+    accessible-action-default => { root.clicked(); }
+    height: 36px;
+    border-radius: 7px;
+    background: current ? Theme.chosen : press.hovered ? Theme.hover : transparent;
+    animate background { duration: Theme.quick; }
+    press := Press { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            // A tiny screen with the part that the page is about.
+            Rectangle {
+                width: 20px;
+                height: 14px;
+                border-radius: 3px;
+                border-width: 1.3px;
+                border-color: Theme.text;
+                clip: true;
+                if root.index == 0: Rectangle { y: 8px; width: 10px; height: 3px; border-radius: 1.5px; background: Theme.text; }
+                if root.index == 1: Rectangle { y: -2px; width: 8px; height: 6px; border-radius: 2px; background: Theme.text; }
+                if root.index == 2: Rectangle { background: @linear-gradient(115deg, Theme.text 0%, Theme.text 48%, transparent 50%, transparent 100%); opacity: 0.75; }
+            }
+        }
+        Label { text: root.text; font-weight: root.current ? 600 : 400; }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    in property <[PageView]> pages;
+    in-out property <int> page;
+    in property <Scene> scene;
+    in property <image> sharp;
+    in property <image> blurred;
+    in property <string> time;
+    in property <string> date;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <string> problem;
+    in property <bool> app-closed;
+
+    title: "Custom Desktop settings";
+    icon: @image-url("icon.png");
+    preferred-width: 880px;
+    preferred-height: 720px;
+    min-width: 760px;
+    min-height: 480px;
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 14px;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.modifiers.control && !event.modifiers.shift && event.text == "z" { Actions.undo(); return accept; }
+            if event.modifiers.control && (event.text == "y" || event.text.to-lowercase() == "z") { Actions.redo(); return accept; }
+            return reject;
+        }
+
+        HorizontalLayout {
+            VerticalLayout {
+                width: 200px;
+                padding: 12px;
+                padding-top: 20px;
+                spacing: 4px;
+                alignment: start;
+                accessible-role: tab-list;
+                for page[i] in root.pages: NavItem {
+                    text: page.title;
+                    index: i;
+                    current: root.page == i;
+                    clicked => { root.page = i; }
+                }
+            }
+            VerticalLayout {
+                padding-right: 24px;
+                padding-top: 16px;
+                spacing: 14px;
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 4px;
+                    Text {
+                        text: root.pages[root.page].title;
+                        color: Theme.text;
+                        font-family: Theme.font == "Segoe UI Variable Text" ? "Segoe UI Variable Display" : Theme.font;
+                        font-size: 26px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        accessible-role: AccessibleRole.text;
+                    }
+                    VerticalLayout { alignment: center; ArrowButton { name: "Undo"; enabled: root.can-undo; clicked => { Actions.undo(); } } }
+                    VerticalLayout { alignment: center; ArrowButton { name: "Redo"; forward: true; enabled: root.can-redo; clicked => { Actions.redo(); } } }
+                    Rectangle { width: 6px; }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Reset page";
+                            enabled: root.pages[root.page].changed && root.problem == "";
+                            clicked => { Actions.reset(root.page); }
+                        }
+                    }
+                }
+                if root.problem != "": Banner {
+                    text: root.problem;
+                    action: "Open the file";
+                    clicked => { Actions.open-file(); }
+                }
+                if root.app-closed && root.problem == "": Banner {
+                    text: "Custom Desktop is not running. Your changes will show when it starts.";
+                    action: "Start it";
+                    clicked => { Actions.start-app(); }
+                }
+                Preview {
+                    height: 210px;
+                    scene: root.scene;
+                    sharp: root.sharp;
+                    blurred: root.blurred;
+                    page: root.page;
+                    time: root.time;
+                    date: root.date;
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    for page[i] in root.pages: ScrollView {
+                        private property <bool> current: root.page == i;
+                        // The scroll bar is beside the blocks, not on them.
+                        x: 0;
+                        width: parent.width + 18px;
+                        height: 100%;
+                        visible: self.opacity > 0;
+                        enabled: root.problem == "";
+                        opacity: !self.current ? 0 : root.problem == "" ? 1 : 0.45;
+                        animate opacity { duration: self.current ? Theme.calm : 90ms; easing: ease-out; }
+                        VerticalLayout {
+                            alignment: start;
+                            spacing: 12px;
+                            padding-bottom: 24px;
+                            padding-right: 18px;
+                            for group in page.groups: Rectangle {
+                                border-radius: 10px;
+                                background: Theme.block;
+                                border-width: 1px;
+                                border-color: Theme.line;
+                                VerticalLayout {
+                                    for row[n] in group.rows: VerticalLayout {
+                                        if n > 0: Rectangle { height: 1px; background: Theme.line; }
+                                        Row { item: row; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Nothing can be changed while the file is broken.
+                    if root.problem != "": TouchArea { }
+                }
+            }
+        }
+    }
+}
