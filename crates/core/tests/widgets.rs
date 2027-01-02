@@ -199,7 +199,7 @@ fn every_look_fits_at_every_size() {
 #[test]
 fn nothing_important_is_cut_or_missing_when_tiny() {
     for (id, look, wanted) in [
-        ("clock", "large", "10:58 PM"),
+        ("clock", "large", "10:58"),
         ("weather", "simple", "102\u{b0}"),
         ("weather", "days", "102\u{b0}"),
         ("weather", "picture", "102\u{b0}"),
@@ -283,7 +283,7 @@ fn the_photo_pile_is_loose_but_always_the_same() {
     // The first one is drawn last, on top, and no two lie the same way.
     assert_eq!(
         photos.iter().map(|photo| photo.0).collect::<Vec<_>>(),
-        ["photo-4", "photo-3", "photo-2", "photo-1", "photo-0"]
+        ["photo-3", "photo-2", "photo-1", "photo-0"]
     );
     for (at, photo) in photos.iter().enumerate() {
         assert!(photo.1.abs() > 0.02);

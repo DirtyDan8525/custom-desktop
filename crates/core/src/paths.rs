@@ -38,6 +38,26 @@ impl Paths {
         self.root.join("opened.txt")
     }
 
+    /// Notes, tasks and the pictures that widgets show.
+    pub fn widget_contents(&self) -> PathBuf {
+        self.root.join("widget-contents.toml")
+    }
+
+    /// The place for the weather and the calendar addresses, encrypted.
+    pub fn secrets(&self) -> PathBuf {
+        self.root.join("widget-secrets.bin")
+    }
+
+    /// The widgets that come with the app.
+    pub fn built_in_widgets(&self) -> PathBuf {
+        self.root.join("built-in-widgets")
+    }
+
+    /// Widgets that somebody added.
+    pub fn own_widgets(&self) -> PathBuf {
+        self.root.join("widgets")
+    }
+
     pub fn log(&self, name: &str) -> PathBuf {
         self.root.join(format!("{name}.log"))
     }

@@ -161,7 +161,7 @@ impl Checks<'_> {
             return if target.is_some() { Err(fields.wrong("target", "needs an action")) } else { Ok(None) };
         };
         let need = Action::ALL.iter().find(|(_, other, _)| *other == action).map_or("", |(.., need)| need);
-        if !self.needs.iter().any(|other| other == need) {
+        if !need.is_empty() && !self.needs.iter().any(|other| other == need) {
             return Err(fields.wrong("action", format!("only works with \"{need}\" in needs in widget.toml")));
         }
         if (action == Action::Tick) != target.is_some() {

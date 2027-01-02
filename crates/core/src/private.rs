@@ -2,8 +2,10 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// Prints as `(private)`, so it cannot end up in a log file by accident. Use `.0` to draw it.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Private(pub String);
 
 impl fmt::Debug for Private {

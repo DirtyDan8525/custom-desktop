@@ -1,7 +1,12 @@
 # One picture and nothing else.
 type = "stack"
 children = [
-  { type = "stack", fill = "glass", radius = "24%", when = { not = "{pictures.items}" }, children = [{ type = "icon", icon = "picture", size = "40%", color = "faint" }] },
-  { type = "image", image = "{pictures.items.0.image}", radius = "24%", border = "line", when = { value = "{pictures.items}", not = "{settings.round}" } },
-  { type = "image", image = "{pictures.items.0.image}", radius = "50%", aspect = 1, border = "line", when = { value = "{settings.round}" } },
+  { type = "stack", fill = "glass", radius = "24%", action = "choose", when = { not = "{pictures.items}" }, children = [
+    { type = "column", justify = "center", align = "center", gap = "5%", children = [
+      { type = "icon", icon = "picture", size = "26%", color = "soft" },
+      { type = "text", text = "Choose a picture", size = "8%", min_size = 11, color = "soft", align = "center", when = { wider_than = 120 } },
+    ] },
+  ] },
+  { type = "image", image = "{pictures.items.0.image}", radius = "24%", action = "next_picture", border = "line", when = { value = "{pictures.items}", not = "{settings.round}" } },
+  { type = "image", image = "{pictures.items.0.image}", radius = "50%", aspect = 1, action = "next_picture", border = "line", when = { value = "{settings.round}" } },
 ]

@@ -21,6 +21,8 @@ pub enum Format {
     Plain,
     /// The time the way this person likes it: 12 or 24 hours.
     Clock,
+    /// The same without AM and PM.
+    Short,
     /// How many digits after the point.
     Decimals(u8),
     Percent,
@@ -52,6 +54,7 @@ impl Format {
         Ok(match text {
             "" => Self::Plain,
             "clock" => Self::Clock,
+            "short" => Self::Short,
             "upper" => Self::Upper,
             "lower" => Self::Lower,
             "0" => Self::Decimals(0),
@@ -66,7 +69,11 @@ impl Format {
         match (value, self) {
             (Value::Time(time), Self::Time(pieces)) => show_time(time, pieces),
             (Value::Time(time), _) => {
-                let clock = if hour24 { "H:mm" } else { "h:mm tt" };
+                let clock = match self {
+                    _ if hour24 => "H:mm",
+                    Self::Short => "h:mm",
+                    _ => "h:mm tt",
+                };
                 show_time(time, &time_pieces(clock).unwrap_or_default())
             }
             (Value::Number(number), _) if !number.is_finite() => String::new(),

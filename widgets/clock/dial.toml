@@ -6,9 +6,13 @@ radius = "50%"
 border = "line"
 padding = "5%"
 children = [
-  # The hour marks.
-  { type = "column", justify = "between", align = "center", children = [{ type = "shape", width = "1.5%", height = "5%", fill = "soft", radius = "50%" }, { type = "shape", width = "1.5%", height = "5%", fill = "soft", radius = "50%" }] },
-  { type = "row", justify = "between", align = "center", children = [{ type = "shape", width = "5%", height = "1.5%", fill = "soft", radius = "50%" }, { type = "shape", width = "5%", height = "1.5%", fill = "soft", radius = "50%" }] },
+  # The hour marks: six lines across the dial, each with a mark at both ends.
+  { type = "column", rotation = 0, justify = "between", align = "center", children = [{ type = "shape", width = "1.6%", height = "6%", fill = "soft", radius = "50%" }, { type = "shape", width = "1.6%", height = "6%", fill = "soft", radius = "50%" }] },
+  { type = "column", rotation = 30, justify = "between", align = "center", children = [{ type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }, { type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }] },
+  { type = "column", rotation = 60, justify = "between", align = "center", children = [{ type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }, { type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }] },
+  { type = "column", rotation = 90, justify = "between", align = "center", children = [{ type = "shape", width = "1.6%", height = "6%", fill = "soft", radius = "50%" }, { type = "shape", width = "1.6%", height = "6%", fill = "soft", radius = "50%" }] },
+  { type = "column", rotation = 120, justify = "between", align = "center", children = [{ type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }, { type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }] },
+  { type = "column", rotation = 150, justify = "between", align = "center", children = [{ type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }, { type = "shape", width = "1.1%", height = "3.5%", fill = "faint", radius = "50%" }] },
   # The date sits in the lower half, under the hands.
   { type = "column", when = { value = "{settings.show_date}", wider_than = 140 }, children = [{ type = "shape", grow = 62 }, { type = "text", text = "{time:ddd d}", size = "9%", color = "soft", align = "center", grow = 14 }, { type = "shape", grow = 24 }] },
   # Hours.

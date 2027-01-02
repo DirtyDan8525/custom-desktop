@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use super::desk::Background;
 use super::geometry::{Rect, Transform};
 use super::layout::{Action, Align};
 use super::solve::Env;
@@ -187,6 +188,33 @@ impl Scene {
         self.commands.iter().any(|command| matches!(command.draw, Draw::Meter { .. }))
     }
 
+    /// Changes what the widget stands on. Only its largest piece of glass counts.
+    pub fn set_background(&mut self, background: Background) {
+        let glass = self.commands.iter().position(|command| matches!(command.draw, Draw::Glass { .. }));
+        let Some(at) = glass else { return };
+        let Draw::Glass { rect, radius, tint } = self.commands[at].draw else { return };
+        match background {
+            Background::Glass => {}
+            Background::Plain => {
+                let color = Rgba { alpha: tint.alpha.max(235), ..tint };
+                self.commands[at].draw = Draw::Fill { rect, radius, color };
+            }
+            Background::None => {
+                self.commands.remove(at);
+                // The line around the glass goes with it.
+                self.commands.retain(
+                    |command| !matches!(command.draw, Draw::Border { rect: other, .. } if other == rect),
+                );
+            }
+        }
+    }
+
+    /// Whether it is drawn straight on the wallpaper, so that it needs a soft shadow to be seen on
+    /// a bright one.
+    pub fn is_bare(&self) -> bool {
+        !self.commands.iter().any(|command| matches!(command.draw, Draw::Glass { .. } | Draw::Shadow { .. }))
+    }
+
     /// What a click at this spot does.
     pub fn hit(&self, x: f32, y: f32) -> Option<&Hit> {
         self.hits.iter().rev().find(|hit| {
@@ -240,6 +268,24 @@ mod tests {
         assert_eq!(Wake::Minute.wait(59.75), Some(250));
         assert_eq!(Wake::Second.wait(10.5), Some(500));
         assert_eq!(Wake::Never.wait(1.0), None);
+    }
+
+    #[test]
+    fn what_it_stands_on() {
+        let command = |draw| Command { transform: Transform::NONE, opacity: 1.0, draw };
+        let (rect, color) = (Rect::new(0.0, 0.0, 9.0, 9.0), Rgba::new(1, 2, 3));
+        let glass = command(Draw::Glass { rect, radius: 3.0, tint: color.with_strength(0.4) });
+        let border = command(Draw::Border { rect, radius: 3.0, width: 1.0, color });
+        let scene = Scene { commands: vec![glass, border], ..Scene::default() };
+        let on = |background| {
+            let mut scene = scene.clone();
+            scene.set_background(background);
+            scene
+        };
+        assert_eq!(on(Background::Glass), scene);
+        assert!(!scene.is_bare());
+        assert!(matches!(on(Background::Plain).commands[0].draw, Draw::Fill { radius: 3.0, .. }));
+        assert!(on(Background::None).commands.is_empty() && on(Background::None).is_bare());
     }
 
     #[test]
