@@ -84,8 +84,19 @@ function Notch-High { $r = Notch-Rect; $r.B - $r.T }
 function Notch-InPlace { $r = Notch-Rect; $b = [Ui]::GetSystemMetrics(0); $r.T -eq 0 -and $r.R -gt $r.L -and [Math]::Abs($r.L + $r.R - $b) -le 2 }
 function Notch-Shot([string]$Name) {
     try {
-        $w = [Ui]::GetSystemMetrics(0); $image = New-Object Drawing.Bitmap 400, 260
-        [Drawing.Graphics]::FromImage($image).CopyFromScreen([int]($w / 2) - 200, 0, 0, 0, $image.Size)
+        $w = [Ui]::GetSystemMetrics(0); $image = New-Object Drawing.Bitmap 620, 480
+        [Drawing.Graphics]::FromImage($image).CopyFromScreen([int]($w / 2) - 310, 0, 0, 0, $image.Size)
+        $m = New-Object IO.MemoryStream; $image.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
+    } catch { Write-Host "no screenshot: $_" }
+}
+# The notch and the dock right below each other, to see whether they fit together.
+function Family-Shot([string]$Name, [int]$High) {
+    try {
+        $d = Dock-Rect; $w = [Ui]::GetSystemMetrics(0); $x = [int]($w / 2) - 310; $low = $d.B - $d.T + 16
+        $image = New-Object Drawing.Bitmap 620, ($High + $low); $g = [Drawing.Graphics]::FromImage($image)
+        $g.CopyFromScreen($x, 0, 0, 0, (New-Object Drawing.Size 620, $High))
+        $g.CopyFromScreen($x, $d.T - 8, 0, $High, (New-Object Drawing.Size 620, $low))
         $m = New-Object IO.MemoryStream; $image.Save($m, [Drawing.Imaging.ImageFormat]::Png)
         Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
     } catch { Write-Host "no screenshot: $_" }
@@ -176,11 +187,11 @@ Notch-Shot "notch-rest"
 $front = [Ui]::GetForegroundWindow()
 [Ui]::SetCursorPos($middle, 10) | Out-Null
 Start-Sleep -Milliseconds 250
-Frames "frames-notch" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 90 }
+Frames "frames-notch" @{ L = $middle - 240; T = 20; R = $middle + 240; B = 130 }
 Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
 Start-Sleep 1
 Notch-Shot "notch-open"
-[Ui]::Click($middle + 134, 26)
+[Ui]::Click($middle + 194, 38)
 Wait-Until "the wheel opens the settings of Windows" { Log-Has desktop "Windows settings opened" }
 Start-Sleep 3
 Get-Process SystemSettings, ApplicationFrameHost -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -224,12 +235,12 @@ Wait-Until "the notch rests again" { (Notch-High) -eq $rest }
 cargo build -q --release --locked -p cd-win --example player
 $player = Start-Process "$Bin/examples/player.exe" -PassThru -NoNewWindow
 foreach ($i in 1..2000) { if ((Notch-High) -gt $rest) { break }; Start-Sleep -Milliseconds 5 }
-Frames "frames-song" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 70 }
+Frames "frames-song" @{ L = $middle - 260; T = 20; R = $middle + 260; B = 100 }
 Wait-Until "a new song pops up, also with do not disturb ($(Log-Has desktop 'do not disturb is on'))" { (Notch-High) -gt $rest }
 Start-Sleep -Milliseconds 400
 Notch-Shot "notch-song"
 Start-Sleep -Milliseconds 1600
-Frames "frames-song-over" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 70 }
+Frames "frames-song-over" @{ L = $middle - 260; T = 20; R = $middle + 260; B = 100 }
 Wait-Until "and fades back" { (Notch-High) -eq $rest }
 [Ui]::SetCursorPos($middle, 10) | Out-Null
 Wait-Until "resting on it opens the small player" { (Notch-High) -gt $rest * 2 }
@@ -273,3 +284,22 @@ Wait-Until "space can still be reserved" { [Ui]::FreeBottom() -lt $free }
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "quit closes the app and the guard" { -not (Desktop) -and -not (Guard) }
 Wait-Until "no space stays reserved" { [Ui]::FreeBottom() -eq $free }
+
+# The notch with made-up devices and music, because this machine has none.
+Set-Content "$data/settings.toml" ""
+$env:CUSTOM_DESKTOP_SAMPLE = "1"
+[Ui]::SetCursorPos(200, 400) | Out-Null
+Start-Process $app
+Wait-Until "it starts with sample data" { [Ui]::IsWindowVisible((Notch)) -and [Ui]::IsWindowVisible((Dock)) }
+Start-Sleep 5
+Family-Shot "sample-rest" 60
+[Ui]::SetCursorPos($middle, 10) | Out-Null
+Wait-Until "the player opens with sample data" { (Notch-High) -gt $rest * 2 }
+Start-Sleep 1
+Family-Shot "sample-player" 130
+[Ui]::Click($middle - 60, 90)
+Wait-Until "a click opens the quick settings" { (Notch-High) -gt $rest * 6 }
+Start-Sleep 1
+Family-Shot "sample-settings" 480
+Start-Process $app -ArgumentList "--quit" -Wait
+Wait-Until "and quits" { -not (Desktop) -and -not (Guard) }

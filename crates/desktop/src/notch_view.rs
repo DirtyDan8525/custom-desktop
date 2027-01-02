@@ -90,7 +90,7 @@ pub struct NotchView {
     /// Still fading away.
     old: Vec<ContainerVisual>,
     /// App icons for the volume list.
-    icons: RefCell<HashMap<PathBuf, Option<Rc<Picture>>>>,
+    icons: RefCell<HashMap<(PathBuf, i32), Option<Rc<Picture>>>>,
 }
 
 impl NotchView {
@@ -155,10 +155,8 @@ impl NotchView {
             View::Player => Kind::Player,
             View::Expanded => Kind::Expanded,
         };
-        if self.scale != scale {
-            self.scale = scale;
-            self.icons.borrow_mut().clear();
-        }
+        let scale = scale * layout.zoom;
+        self.scale = scale;
         // An even width has a middle that is a whole pixel, so text stays sharp while it moves.
         let width = ((layout.width * scale).round() as i32 + 1) & !1;
         let height = (layout.height * scale).round() as i32;
@@ -314,11 +312,11 @@ impl NotchView {
                     }
                 }
                 Part::SongProgress => pen.fill(place, place.height / 2.0, light(0.2)),
-                Part::Previous => button(pen, PREVIOUS, 14, previous, place)?,
-                Part::Next => button(pen, NEXT, 14, next, place)?,
+                Part::Previous => button(pen, PREVIOUS, 17, previous, place)?,
+                Part::Next => button(pen, NEXT, 17, next, place)?,
                 Part::PlayPause => {
                     let icon = if playing.is_some_and(|playing| playing.playing) { PAUSE } else { PLAY };
-                    button(pen, icon, 17, true, place)?;
+                    button(pen, icon, 21, true, place)?;
                 }
                 Part::Wifi => {
                     let network = data.radios.network.as_ref().map(|name| name.0.as_str());
@@ -328,7 +326,7 @@ impl NotchView {
                     radio(pen, open, (BLUETOOTH, "Bluetooth"), data.radios.bluetooth, None, place)?;
                 }
                 Part::VolumeIcon => pen.text(SPEAKER, Style::Icon(14), Side::Middle, place, light(0.9))?,
-                Part::Settings => pen.text(GEAR, Style::Icon(15), Side::Middle, place, light(0.72))?,
+                Part::Settings => pen.text(GEAR, Style::Icon(17), Side::Middle, place, light(0.72))?,
                 Part::AppVolume(index) => {
                     if let Some(app) = data.volumes.get(*index) {
                         self.volume(pen, app, &VolumeRow::new(place))?;
@@ -353,16 +351,16 @@ impl NotchView {
 
     fn icon(&self, app: &App) -> Option<Rc<Picture>> {
         let App::Program(path) = app else { return None };
-        let size = (18.0 * self.scale).round() as i32;
+        let size = (22.0 * self.scale).round() as i32;
         let find = || apps::icon(&path.to_string_lossy(), size).map(Rc::new);
-        self.icons.borrow_mut().entry(path.clone()).or_insert_with(find).clone()
+        self.icons.borrow_mut().entry((path.clone(), size)).or_insert_with(find).clone()
     }
 
     fn volume(&self, pen: &Pen<'_>, app: &AppVolume, row: &VolumeRow) -> Result<()> {
         let strength = if app.muted { 0.4 } else { 1.0 };
         match self.icon(&app.app) {
             Some(icon) => pen.picture(&icon, &row.icon, 0.0, strength)?,
-            None => pen.text(SPEAKER, Style::Icon(15), Side::Middle, &row.icon, light(0.9 * strength))?,
+            None => pen.text(SPEAKER, Style::Icon(18), Side::Middle, &row.icon, light(0.9 * strength))?,
         }
         let name = app.app.name().unwrap_or_else(|| "System sounds".into());
         let mut letters = name.chars();
@@ -416,7 +414,7 @@ fn radio(
     pen.fill(place, 10.0, light(0.09));
     let badge = Rect::new(place.x + 6.0, place.y + 6.0, place.height - 12.0, place.height - 12.0);
     pen.fill(&badge, badge.height / 2.0, light(if on { 0.95 } else { 0.14 }));
-    pen.text(icon, Style::Icon(14), Side::Middle, &badge, if on { DARK } else { light(0.75) })?;
+    pen.text(icon, Style::Icon(15), Side::Middle, &badge, if on { DARK } else { light(0.75) })?;
     let about = match state {
         Some(Switch::On) => network.unwrap_or("On"),
         Some(Switch::Off) => "Off",

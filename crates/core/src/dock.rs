@@ -193,8 +193,8 @@ impl Layout {
         Self {
             icon,
             // The same on both sides, so that icons sit on whole pixels at every scale.
-            cell: icon + 2 * px(7),
-            edge: px(8),
+            cell: icon + 2 * (icon as f32 / 6.3).round() as i32,
+            edge: (icon as f32 / 5.5).round() as i32,
             gap: px(settings.gap),
             radius: px(settings.corner_radius),
             divider: if split { px(11) } else { 0 },
