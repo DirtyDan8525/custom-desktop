@@ -36,10 +36,13 @@ fn answered<T>(what: &str, result: Result<T, FetchError>) -> Option<T> {
     }
 }
 
-/// Remembers how each download went. `None` is still running.
+/// The address, and how the download went. `None` is still running.
+type Download = (String, Option<Result<(), FetchError>>);
+
+/// Remembers how each download went.
 struct Watched {
     http: Http,
-    log: Mutex<Vec<(String, Option<Result<(), FetchError>>)>>,
+    log: Mutex<Vec<Download>>,
 }
 
 impl Fetch for Watched {
