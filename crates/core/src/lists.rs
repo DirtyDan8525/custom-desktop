@@ -151,7 +151,7 @@ pub enum Action {
 pub struct Row {
     pub icon: Icon,
     pub title: Private,
-    pub note: &'static str,
+    pub note: Private,
     /// Connected or chosen.
     pub on: bool,
     pub locked: bool,
@@ -160,11 +160,11 @@ pub struct Row {
 }
 
 impl Row {
-    fn link(icon: Icon, title: &str, note: &'static str, address: &'static str) -> Self {
+    fn link(icon: Icon, title: &str, note: &str, address: &'static str) -> Self {
         Self {
             icon,
             title: title.into(),
-            note,
+            note: note.into(),
             on: false,
             locked: false,
             percent: None,
@@ -221,7 +221,7 @@ pub fn bluetooth(on: Option<bool>, devices: Option<&[Device]>, attempt: Option<&
             Row {
                 icon: Icon::Kind(device.kind),
                 title: device.name.clone(),
-                note,
+                note: note.into(),
                 on: device.connected,
                 locked: false,
                 percent: device.percent.filter(|_| device.connected),
@@ -265,7 +265,7 @@ pub fn wifi(
             list.rows.extend(current.map(|name| Row {
                 icon: Icon::Wifi(3),
                 title: name.clone(),
-                note: "Connected",
+                note: "Connected".into(),
                 on: true,
                 locked: false,
                 percent: None,
@@ -308,7 +308,7 @@ pub fn wifi(
             Row {
                 icon: Icon::Wifi(bars(network.strength)),
                 title: network.name.clone(),
-                note,
+                note: note.into(),
                 on: network.connected,
                 locked: network.locked,
                 percent: None,
@@ -337,11 +337,11 @@ fn bars(strength: u8) -> u8 {
 /// The volume of every app goes below these.
 pub fn sound(speakers: &[Speaker], apps: usize) -> List {
     let rows = speakers.iter().map(|speaker| {
-        let (title, _) = split(&speaker.name.0);
+        let (title, rest) = speaker.names();
         Row {
             icon: Icon::Kind(speaker.kind),
             title: title.into(),
-            note: if speaker.chosen { "Playing here" } else { "" },
+            note: if speaker.chosen { "Playing here" } else { rest }.into(),
             on: speaker.chosen,
             locked: false,
             percent: None,
@@ -358,13 +358,15 @@ pub fn sound(speakers: &[Speaker], apps: usize) -> List {
     }
 }
 
-/// Windows says `Headphones (My Buds)`. What is in the brackets tells them apart best, and the
-/// rest says what it is.
-pub fn split(name: &str) -> (&str, Option<&str>) {
-    let inside = name.strip_suffix(')').and_then(|name| name.split_once(" ("));
-    match inside {
-        Some((kind, name)) if !name.trim().is_empty() => (name.trim(), Some(kind.trim())),
-        _ => (name, None),
+impl Speaker {
+    /// Windows says `Headphones (My Buds)`, `Speakers (Some Audio Chip)` or `DELL U2723QE (Some
+    /// Graphics Chip)`. Only for headphones the brackets hold what he calls them.
+    pub fn names(&self) -> (&str, &str) {
+        let name = self.name.0.as_str();
+        let Some((before, inside)) = name.strip_suffix(')').and_then(|name| name.split_once(" (")) else {
+            return (name, "");
+        };
+        if self.kind == "headphones" { (inside, before) } else { (before, inside) }
     }
 }
 
@@ -408,7 +410,7 @@ mod tests {
     }
 
     fn shown(list: &List) -> Vec<(&str, &str)> {
-        list.rows.iter().map(|row| (row.title.0.as_str(), row.note)).collect()
+        list.rows.iter().map(|row| (row.title.0.as_str(), row.note.0.as_str())).collect()
     }
 
     #[test]
@@ -437,9 +439,9 @@ mod tests {
         let row = |attempt: &Attempt<u128>| {
             bluetooth(Some(true), Some(&devices), Some(attempt)).rows.swap_remove(0)
         };
-        assert_eq!((row(&attempt).note, row(&attempt).action), ("Connecting...", Action::Nothing));
+        assert_eq!((row(&attempt).note, row(&attempt).action), ("Connecting...".into(), Action::Nothing));
         attempt.failed = true;
-        assert_eq!(row(&attempt).note, "Did not answer. Is it on?");
+        assert_eq!(row(&attempt).note.0, "Did not answer. Is it on?");
         assert_eq!(row(&attempt).action, Action::Bluetooth { device: 2, connect: true });
     }
 
@@ -492,23 +494,22 @@ mod tests {
     #[test]
     fn without_permission_it_still_shows_where_we_are() {
         let list = wifi(Some(true), &Networks::NotAllowed, Some(&"Home".into()), None);
-        assert_eq!(list.rows[0].note, "Connected");
+        assert_eq!(list.rows[0].note.0, "Connected");
         assert_eq!(list.rows.last().unwrap().action, Action::Windows(LOCATION_SETTINGS));
     }
 
     #[test]
     fn speakers_are_called_by_their_own_name() {
-        assert_eq!(split("Headphones (My Buds)"), ("My Buds", Some("Headphones")));
-        assert_eq!(split("Speakers (Realtek(R) Audio)"), ("Realtek(R) Audio", Some("Speakers")));
-        assert_eq!(split("Speakers"), ("Speakers", None));
-        let speaker = |id: &str, chosen| Speaker {
-            id: id.into(),
-            name: format!("Speakers ({id})").as_str().into(),
-            kind: "speaker",
-            chosen,
-        };
-        let list = sound(&[speaker("a", true), speaker("b", false)], 2);
-        assert_eq!(shown(&list), [("a", "Playing here"), ("b", "")]);
+        let speaker =
+            |id: &str, name: &str, kind, chosen| Speaker { id: id.into(), name: name.into(), kind, chosen };
+        let all = [
+            speaker("a", "Headphones (My Buds)", "headphones", true),
+            speaker("b", "Speakers (Realtek(R) Audio)", "speaker", false),
+            speaker("c", "Just a name", "speaker", false),
+        ];
+        let list = sound(&all, 2);
+        let expected = [("My Buds", "Playing here"), ("Speakers", "Realtek(R) Audio"), ("Just a name", "")];
+        assert_eq!(shown(&list), expected);
         assert_eq!(list.rows[1].action, Action::Speaker("b".into()));
     }
 }

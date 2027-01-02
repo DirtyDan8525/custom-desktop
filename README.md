@@ -43,7 +43,7 @@ height = 32
 corner_radius = 14
 popup_seconds = 5
 player_on_hover = true
-resting = ["clock"]
+resting = ["weather", "clock", "music", "battery"]
 expanded = ["date", "clock", "wifi", "bluetooth", "now-playing", "volume"]
 ```
 

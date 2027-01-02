@@ -20,6 +20,7 @@ const TOGGLE: f32 = 40.0;
 /// The row with the clock and the date in the quick settings.
 const HEAD: f32 = 28.0;
 const GEAR: f32 = 28.0;
+const BARS: f32 = 14.0;
 const VOLUME_ROW: f32 = 30.0;
 /// A long title is cut off instead of making the notch huge.
 const LONGEST_RESTING_TITLE: f32 = 160.0;
@@ -49,6 +50,11 @@ pub struct Facts {
     pub date_width: f32,
     /// The title of the song. `None` if there is no song, playing or paused.
     pub song_width: Option<f32>,
+    /// Whether music plays right now.
+    pub playing: bool,
+    /// The temperature, and how full the battery is. `None` if that is not known.
+    pub weather_width: Option<f32>,
+    pub battery_width: Option<f32>,
     /// Whether the player says how far along the song is.
     pub has_progress: bool,
     /// The wider of the two lines of the pop-up.
@@ -87,6 +93,11 @@ pub enum Part {
     Wifi,
     Bluetooth,
     VolumeIcon,
+    Weather,
+    Temperature,
+    MusicBars,
+    Battery,
+    BatteryLevel,
     /// The name of the speakers, above the volumes.
     Speakers,
     /// Opens the settings of Windows.
@@ -343,6 +354,21 @@ fn resting(style: &NotchStyle, (least, height): (f32, f32), facts: &Facts) -> La
             Item::Wifi if facts.has_wifi => &[(Part::Wifi, ICON)],
             Item::Bluetooth if facts.has_bluetooth => &[(Part::Bluetooth, ICON)],
             Item::Volume => &[(Part::VolumeIcon, ICON)],
+            Item::Weather => match facts.weather_width {
+                Some(width) => &[(Part::Weather, ICON + 2.0), (Part::Temperature, width)],
+                None => &[],
+            },
+            // The cover is there already if the title of the song is.
+            Item::Music if facts.playing && style.resting.contains(Item::NowPlaying) => {
+                &[(Part::MusicBars, BARS)]
+            }
+            Item::Music if facts.playing => &[(Part::Cover, ICON), (Part::MusicBars, BARS)],
+            Item::Battery if !(facts.playing && style.resting.contains(Item::Music)) => {
+                match facts.battery_width {
+                    Some(width) => &[(Part::Battery, ICON + 4.0), (Part::BatteryLevel, width)],
+                    None => &[],
+                }
+            }
             _ => &[],
         };
         let needs: f32 = parts.iter().map(|(_, width)| width + GAP).sum();
@@ -353,13 +379,35 @@ fn resting(style: &NotchStyle, (least, height): (f32, f32), facts: &Facts) -> La
         }
     }
     let content = (used - GAP).max(0.0);
-    let width = least.max(content + 2.0 * EDGE).min(facts.screen.0);
+    // The clock is in the middle with the rest at both ends. Without a clock, everything stays
+    // together.
+    let clock = row.iter().position(|(part, _)| *part == Part::Clock).filter(|_| row.len() > 1);
+    let wide = |row: &[(Part, f32)]| row.iter().map(|(_, width)| width + GAP).sum::<f32>();
+    let mut needs = content;
+    if let Some(at) = clock {
+        // A little wider if that is all it takes.
+        let middle = row[at].1 + 2.0 * wide(&row[..at]).max(wide(&row[at + 1..]));
+        if middle - content < 4.0 * EDGE {
+            needs = middle;
+        }
+    }
+    let width = least.max(needs + 2.0 * EDGE).min(facts.screen.0);
 
     let mut layout = Layout::sized(width, height, style);
-    let mut x = (width - content) / 2.0;
-    for (part, size) in row {
-        let tall = if matches!(part, Part::Clock | Part::Date | Part::SongTitle) { LINE } else { size };
-        let tall = tall.min(height);
+    let mut x = if clock.is_some() { EDGE } else { (width - content) / 2.0 };
+    for (index, (part, size)) in row.iter().enumerate() {
+        let (part, size) = (*part, *size);
+        let after = wide(&row[index..]) - GAP;
+        if Some(index) == clock {
+            x = ((width - size) / 2.0).min(width - EDGE - after).max(x);
+        } else if clock.is_some_and(|clock| index == clock + 1) {
+            x = width - EDGE - after;
+        }
+        let text = matches!(
+            part,
+            Part::Clock | Part::Date | Part::SongTitle | Part::Temperature | Part::BatteryLevel
+        );
+        let tall = if text { LINE } else { size }.min(height);
         layout.put(part, x, (height - tall) / 2.0, size, tall);
         x += size + GAP;
     }
@@ -565,6 +613,9 @@ mod tests {
             clock_width: 40.0,
             date_width: 90.0,
             song_width: Some(500.0),
+            playing: true,
+            weather_width: None,
+            battery_width: Some(30.0),
             has_progress: true,
             popup_width: 150.0,
             has_wifi: true,
@@ -620,7 +671,8 @@ mod tests {
 
     #[test]
     fn resting_is_just_a_clock_in_the_middle() {
-        let layout = solve(&View::Clock, &NotchStyle::default(), &facts());
+        let quiet = Facts { playing: false, battery_width: None, ..facts() };
+        let layout = solve(&View::Clock, &NotchStyle::default(), &quiet);
         let pixels = [layout.width, layout.height, layout.radius].map(|size| (size * layout.zoom).round());
         assert_eq!(pixels, [200.0, 32.0, 14.0]);
         let clock = layout.parts[0].1;
@@ -648,7 +700,7 @@ mod tests {
         for scale in [50, 100, 200] {
             let layout = solve(&View::Clock, &NotchStyle { scale, ..Default::default() }, &facts());
             assert!((layout.height * layout.zoom - 32.0).abs() < 0.01);
-            assert!(layout.parts[0].1.height <= layout.height);
+            assert!(layout.parts.iter().all(|(_, place)| place.height <= layout.height));
         }
     }
 
@@ -663,9 +715,34 @@ mod tests {
 
     #[test]
     fn missing_things_take_no_room() {
-        let none = Facts { song_width: None, has_wifi: false, has_bluetooth: false, ..facts() };
+        let none = Facts {
+            song_width: None,
+            playing: false,
+            battery_width: None,
+            has_wifi: false,
+            has_bluetooth: false,
+            ..facts()
+        };
         let layout = solve(&View::Clock, &with(&Item::ALL, &[]), &none);
         assert_eq!(parts(&layout), [Part::Clock, Part::Date, Part::VolumeIcon]);
+    }
+
+    #[test]
+    fn the_clock_stays_in_the_middle_between_weather_and_music() {
+        let style = NotchStyle::default();
+        let with_weather = Facts { weather_width: Some(24.0), ..facts() };
+        for facts in [with_weather, Facts { playing: false, ..with_weather }, facts()] {
+            let layout = solve(&View::Clock, &style, &facts);
+            check(&layout);
+            let clock = layout.find(Part::Clock).unwrap().place;
+            assert!((clock.x * 2.0 + clock.width - layout.width).abs() < 0.01, "{layout:?}");
+            let last = layout.parts.last().unwrap();
+            assert!((last.1.x + last.1.width + EDGE - layout.width).abs() < 0.01);
+            assert_eq!(last.0, if facts.playing { Part::MusicBars } else { Part::BatteryLevel });
+        }
+        // Each one can be turned off.
+        let layout = solve(&View::Clock, &with(&[Item::Clock, Item::Battery], &[]), &with_weather);
+        assert_eq!(parts(&layout), [Part::Clock, Part::Battery, Part::BatteryLevel]);
     }
 
     #[test]
