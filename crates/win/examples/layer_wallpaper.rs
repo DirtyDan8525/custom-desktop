@@ -61,9 +61,11 @@ fn main() -> windows::core::Result<()> {
         if raised {
             SetWindowLongPtrW(window, GWL_STYLE, WS_CHILD.0 as isize);
             SetWindowLongPtrW(window, GWL_EXSTYLE, (WS_EX_LAYERED | WS_EX_NOACTIVATE).0 as isize);
-            SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA)?;
         }
         SetParent(window, Some(parent))?;
+        if raised {
+            SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA)?;
+        }
         SetWindowPos(window, icons, 0, 0, place.right, place.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
         if let Some(Ok(own)) = raised.then(|| FindWindowExW(Some(shell), None, w!("WorkerW"), None)) {
             SetWindowPos(own, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;

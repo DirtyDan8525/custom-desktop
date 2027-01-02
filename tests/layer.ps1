@@ -33,6 +33,11 @@ public static class Ui {
   public static string Class(IntPtr w) { var s = new StringBuilder(64); GetClassNameW(w, s, 64); return s.ToString(); }
   public static IntPtr At(int x, int y) { return WindowFromPoint(new Point { X = x, Y = y }); }
   static string Line(IntPtr w) { Rect r; GetWindowRect(w, out r); int e = GetWindowLongW(w, -20); return string.Format("{0} {1},{2} {3}x{4}{5}{6}{7}", Class(w), r.L, r.T, r.R - r.L, r.B - r.T, (e & 8) != 0 ? " TOPMOST" : "", (e & 0x80000) != 0 ? " layered" : "", (e & 0x200000) != 0 ? " noredirect" : ""); }
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, Each e, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
+  public static bool WidgetAt(int x, int y) { bool found = false;
+    Each look = (w, l) => { Rect r; GetWindowRect(w, out r); if (Class(w) == "LayerTest.Widget" && r.L == x && r.T == y) found = true; return true; };
+    EnumWindows((w, l) => { look(w, l); EnumChildWindows(w, look, l); return true; }, IntPtr.Zero); return found; }
   /// Front to back, with what is inside the desktop windows.
   public static List<string> Order() {
     var all = new List<string>();
@@ -56,7 +61,7 @@ function Check([string]$What, [scriptblock]$Test, [int]$Tries = 20) {
     $good = Soon $Test $Tries
     Write-Host "$(if ($good) { 'ok ' } else { 'NO ' }) [$approach] $What"
     $script:report += [pscustomobject]@{ Approach = $approach; What = $What; Good = $good }
-    if (-not $good) { Show-Order; Picture "$approach-failed-$($script:report.Count)"; if ($approach -eq "layer") { $script:failed += $What } }
+    if (-not $good) { Show-Order; if ($approach -eq "layer") { Picture "$approach-failed-$($script:report.Count)"; $script:failed += $What } }
 }
 function Show-Order { [Ui]::Order() | ForEach-Object { Write-Host "    | $_" } }
 function Picture([string]$Name) {
@@ -97,6 +102,9 @@ function Clicks([string]$What) {
 }
 function Explorer { $id = 0; [Ui]::GetWindowThreadProcessId([Ui]::GetShellWindow(), [ref]$id) | Out-Null; $id }
 
+# GitHub's machines start with a message about their paging file, right where the widget goes.
+$message = [Ui]::FindWindowExW(0, 0, "#32770", "System Properties")
+if ($message -ne 0) { [Ui]::PostMessageW($message, 16, 0, 0) | Out-Null }
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 Write-Host "--- before"; Show-Order
 foreach ($approach in $Approaches) {
@@ -107,10 +115,7 @@ foreach ($approach in $Approaches) {
     Get-Content "$logs/$approach.err"
     Check "it is above the wallpaper and see-through" { Widget-Seen }
     Show-Order; Picture "$approach-start"
-    Check "one left of and above the screen is where it belongs" {
-        foreach ($p in ([Ui]::GetShellWindow()), [IntPtr]::Zero) { $w = [IntPtr]::Zero
-            while (($w = [Ui]::FindWindowExW($p, $w, "LayerTest.Widget", "Widget")) -ne 0) { $r = New-Object Ui+Rect; [Ui]::GetWindowRect($w, [ref]$r) | Out-Null; if ($r.L -eq -180 -and $r.T -eq -60) { return $true } } }
-        $false } 1
+    Check "one left of and above the screen is where it belongs" { [Ui]::WidgetAt(-180, -60) } 1
     Check "the icons beside it can be clicked" { [Ui]::Class([Ui]::At($x - 10, $y + 20)) -in "SysListView32", "SHELLDLL_DefView" } 1
     Clicks "it"
     Stop-Ours $wallpaper; Start-Wallpaper
