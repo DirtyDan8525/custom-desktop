@@ -91,11 +91,11 @@ function Paint([string]$Path, [int]$W, [int]$H, [string]$High, [string]$Low, [st
     $g.FillRectangle($sky, $all)
     foreach ($i in 1..14) { $r = $H * 0.045 * $i; $g.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(14, 255, 244, 214))), [single]($W * $SunX - $r), [single]($H * $SunY - $r), [single]($r * 2), [single]($r * 2)) }
     $r = $H * 0.06; $g.FillEllipse((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(235, 255, 248, 230))), [single]($W * $SunX - $r), [single]($H * $SunY - $r), [single]($r * 2), [single]($r * 2))
-    $hill = [Drawing.ColorTranslator]::FromHtml($Hill)
+    $dark = [Drawing.ColorTranslator]::FromHtml($Hill)
     foreach ($layer in 0..2) {
         $points = foreach ($i in 0..60) { $x = $i / 60; New-Object Drawing.PointF ([single]($W * $x)), ([single]($H * (0.64 + $layer * 0.11 - 0.07 * [Math]::Sin($x * (4 + $layer) + $layer * 2) - 0.025 * [Math]::Sin($x * 13 + $layer)))) }
         $points += New-Object Drawing.PointF $W, $H; $points += New-Object Drawing.PointF 0, $H
-        $g.FillPolygon((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(110 + 70 * $layer, $hill))), [Drawing.PointF[]]$points)
+        $g.FillPolygon((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(110 + 70 * $layer, $dark))), [Drawing.PointF[]]$points)
     }
     $g.Dispose(); $image.Save($Path)
 }

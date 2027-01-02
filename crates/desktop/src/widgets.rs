@@ -343,6 +343,7 @@ impl Desk {
     fn set(&mut self, wanted: &Widgets) {
         self.wanted = wanted.clone();
         self.read_look();
+        let before = self.items.len();
         let stays = |item: &Item| wanted.placed.iter().any(|placed| placed.id == item.placed.id);
         let (stay, gone) = std::mem::take(&mut self.items).into_iter().partition(stays);
         self.items = stay;
@@ -380,7 +381,9 @@ impl Desk {
                 Err(error) => log::error!("could not make a widget: {error}"),
             }
         }
-        log::info!("{} widgets on the desktop", self.items.len());
+        if self.items.len() != before {
+            log::info!("{} widgets on the desktop", self.items.len());
+        }
         self.look_around();
     }
 
