@@ -44,6 +44,7 @@ public static class Ui {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -99,6 +100,29 @@ Start-Sleep 1
 Wait-Until "clicking again brings it back" { -not [Ui]::IsIconic((Test-Window)) }
 Start-Sleep 1
 Screenshot "dock-hover"
+# A maximized window uses the whole screen, and the dock gets out of its way.
+$wide = [Ui]::GetSystemMetrics(0); $tall = [Ui]::GetSystemMetrics(1); $middle = [int]($wide / 2)
+function Dock-Out { [Ui]::IsWindowVisible((Dock)) }
+[Ui]::SetCursorPos(200, 200) | Out-Null
+Start-Sleep 1
+if (-not (Dock-Out)) { throw "the dock hides although nothing is in its way" }
+$free = [Ui]::FreeBottom()
+Write-Host "screen $($wide)x$tall, free down to $free"
+[Ui]::ShowWindow((Test-Window), 3) | Out-Null
+Wait-Until "the dock slides away for a maximized window" { -not (Dock-Out) }
+Start-Sleep 1
+if (Dock-Out) { throw "the dock did not stay away" }
+Screenshot "dock-away"
+[Ui]::SetCursorPos(300, $tall - 1) | Out-Null
+Wait-Until "touching the edge brings it back" { Dock-Out }
+[Ui]::SetCursorPos($middle, $r.T + 30) | Out-Null
+Start-Sleep 2
+if (-not (Dock-Out)) { throw "the dock left while the mouse was on it" }
+Screenshot "dock-over-window"
+[Ui]::SetCursorPos(200, 200) | Out-Null
+Wait-Until "it leaves again after the mouse" { -not (Dock-Out) }
+[Ui]::ShowWindow((Test-Window), 9) | Out-Null
+Wait-Until "it comes back when there is room" { Dock-Out }
 # The notch.
 $wide = [Ui]::GetSystemMetrics(0); $tall = [Ui]::GetSystemMetrics(1); $middle = [int]($wide / 2)
 Wait-Until "the notch is at the top, in the middle" { [Ui]::IsWindowVisible((Notch)) -and (Notch-InPlace) }
@@ -110,6 +134,12 @@ $front = [Ui]::GetForegroundWindow()
 Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
 Start-Sleep 1
 Notch-Shot "notch-open"
+$settings = Join-Path $Bin "custom-desktop-settings.exe"
+$borrowed = -not (Test-Path $settings)
+if ($borrowed) { Copy-Item "$env:SystemRoot/System32/whoami.exe" $settings }
+[Ui]::Click($middle + 134, 26)
+Wait-Until "the wheel opens the settings" { Log-Has desktop "settings opened" }
+if ($borrowed) { Start-Sleep 1; Remove-Item $settings }
 [Ui]::SetCursorPos(200, 400) | Out-Null
 Wait-Until "it closes when the mouse leaves" { (Notch-High) -eq $rest }
 [Ui]::Click($middle, 10); [Ui]::SetCursorPos(200, 400) | Out-Null
@@ -179,7 +209,8 @@ Write-Host ("idle: app {0:n1} MB, guard {1:n1} MB private, {2:n0} ms CPU in 20 s
 Start-Sleep 40
 Write-Host "--- desktop.log"; Get-Content "$data/desktop.log" | Select-Object -Last 45
 if (-not (Log-Has desktop "of processor time")) { throw "no report after a minute" }
-$with = [Ui]::FreeBottom()
+Set-Content "$data/settings.toml" "version = 1`n[dock]`nreserve_space = true"
+Wait-Until "space can still be reserved" { [Ui]::FreeBottom() -lt $free }
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "quit closes the app and the guard" { -not (Desktop) -and -not (Guard) }
-Wait-Until "no space stays reserved" { [Ui]::FreeBottom() -gt $with }
+Wait-Until "no space stays reserved" { [Ui]::FreeBottom() -eq $free }

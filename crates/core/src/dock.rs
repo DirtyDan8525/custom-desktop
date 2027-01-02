@@ -13,7 +13,25 @@ pub struct AppId {
 impl AppId {
     pub fn new(id: Option<String>, exe: Option<String>) -> Self {
         let tidy = |text: Option<String>| text.map(|t| t.to_lowercase()).filter(|t| !t.is_empty());
-        Self { id: tidy(id), exe: tidy(exe) }
+        Self { id: tidy(id), exe: tidy(exe).map(|exe| without_version(&exe)) }
+    }
+
+    /// For a shortcut. Some do not point to the app itself but to its updater, which then starts
+    /// the newest version: `Update.exe --processStart Discord.exe`.
+    pub fn of_shortcut(id: Option<String>, target: Option<String>, arguments: &str) -> Self {
+        let exe = target.map(|target| {
+            let Some((folder, file)) = target.rsplit_once('\\') else { return target };
+            let mut words = arguments.split_whitespace().flat_map(|word| word.split('='));
+            let started = words
+                .find(|word| word.trim_start_matches('-').eq_ignore_ascii_case("processStart"))
+                .and_then(|_| words.next())
+                .map(|name| name.trim_matches('"'));
+            match started {
+                Some(name) if file.eq_ignore_ascii_case("update.exe") => format!("{folder}\\{name}"),
+                _ => target,
+            }
+        });
+        Self::new(id, exe)
     }
 
     /// Two ids that differ are different apps even in the same program, which is how a website
@@ -24,6 +42,15 @@ impl AppId {
             _ => self.exe.is_some() && self.exe == other.exe,
         }
     }
+}
+
+/// Apps with that kind of updater keep every version in its own folder, `app-1.2.3`. Without it, a
+/// pin still knows its app after an update.
+fn without_version(path: &str) -> String {
+    let is_version = |part: &&str| {
+        part.strip_prefix("app-").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    path.split('\\').filter(|part| !is_version(part)).collect::<Vec<_>>().join("\\")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +89,11 @@ pub enum Click {
 }
 
 impl Item {
+    /// Stays the same while windows come and go and while it is pinned or not.
+    pub fn key(&self) -> &str {
+        self.app.id.as_ref().or(self.app.exe.as_ref()).unwrap_or(&self.launch)
+    }
+
     pub fn click(&self) -> Click {
         match self.windows[..] {
             [] => Click::Launch,
@@ -125,6 +157,18 @@ impl Model {
     }
 }
 
+/// For each of the new keys, which of the old ones it was. Everything is used once, also when two
+/// have the same key.
+pub fn same_as_before<'a>(old: &[&str], new: impl Iterator<Item = &'a str>) -> Vec<Option<usize>> {
+    let mut used = vec![false; old.len()];
+    new.map(|key| {
+        let found = (0..old.len()).find(|&index| !used[index] && old[index] == key)?;
+        used[found] = true;
+        Some(found)
+    })
+    .collect()
+}
+
 /// Sizes in real pixels for one monitor's scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
@@ -148,8 +192,9 @@ impl Layout {
         let split = pinned > 0 && pinned < count;
         Self {
             icon,
-            cell: icon + px(14),
-            edge: px(7),
+            // The same on both sides, so that icons sit on whole pixels at every scale.
+            cell: icon + 2 * px(7),
+            edge: px(8),
             gap: px(settings.gap),
             radius: px(settings.corner_radius),
             divider: if split { px(11) } else { 0 },
@@ -218,6 +263,42 @@ mod tests {
     }
 
     #[test]
+    fn a_shortcut_to_an_updater_means_the_app() {
+        let some = |text: &str| Some(text.to_string());
+        let folder = "C:\\Users\\me\\AppData\\Local\\Discord";
+        let id = || some("com.squirrel.Discord.Discord");
+        let window = app("", &format!("{folder}\\app-1.0.9212\\Discord.exe"));
+        let newer = app("", &format!("{folder}\\app-1.0.9300\\Discord.exe"));
+        let update = || some(&format!("{folder}\\Update.exe"));
+        for arguments in [
+            "--processStart Discord.exe",
+            "--processStart \"Discord.exe\" -a x",
+            "--processStart=Discord.exe",
+        ] {
+            let pin = AppId::of_shortcut(id(), update(), arguments);
+            assert!(pin.same_app(&window) && pin.same_app(&newer), "{pin:?}");
+        }
+        // The updater itself, another app with an updater, and another program called that.
+        assert!(!AppId::of_shortcut(id(), update(), "").same_app(&window));
+        let slack = some("C:\\Users\\me\\AppData\\Local\\slack\\Update.exe");
+        assert!(!AppId::of_shortcut(None, slack, "--processStart slack.exe").same_app(&window));
+        let other = AppId::of_shortcut(None, some("C:\\a\\b.exe"), "--processStart c.exe");
+        assert_eq!(other.exe.as_deref(), Some("c:\\a\\b.exe"));
+    }
+
+    #[test]
+    fn only_version_folders_are_left_out() {
+        assert_eq!(without_version("c:\\x\\app-2.1\\y.exe"), "c:\\x\\y.exe");
+        assert_eq!(without_version("c:\\app-store\\app\\y.exe"), "c:\\app-store\\app\\y.exe");
+    }
+
+    #[test]
+    fn icons_are_recognized_when_others_come_and_go() {
+        let found = same_as_before(&["a", "b", "b", "c"], ["c", "b", "x", "b", "b"].into_iter());
+        assert_eq!(found, [Some(3), Some(1), None, Some(2), None]);
+    }
+
+    #[test]
     fn running_windows_join_their_pin() {
         let mut model = Model::default();
         let pins = [pin("Steam", app("", "steam.exe")), pin("Discord", app("", "discord.exe"))];
@@ -276,6 +357,7 @@ mod tests {
             }
             assert_eq!(layout.hit(layout.width() - 1, 5), None);
             assert_eq!(layout.hit(layout.divider_x().unwrap(), 5), None);
+            assert_eq!((layout.cell - layout.icon) % 2, 0, "blurry icons");
             assert!(layout.cell_left(2) + layout.cell <= layout.width() - layout.edge);
         }
     }

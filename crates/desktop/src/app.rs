@@ -272,7 +272,7 @@ fn timer(timer: usize) {
     match timer {
         fullscreen::TIMER => {
             if fullscreen::check() {
-                dock::redraw();
+                dock::fullscreen_changed();
                 notch::fullscreen_changed();
             }
         }
@@ -307,8 +307,25 @@ fn is_about_looks(wparam: WPARAM, lparam: LPARAM) -> bool {
 }
 
 fn open(path: &Path) {
-    let path = HSTRING::from(path);
-    unsafe { ShellExecuteW(None, w!("open"), &path, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    let file = HSTRING::from(path);
+    let opened =
+        unsafe { ShellExecuteW(None, w!("open"), &file, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    // Nothing is set up for this kind of file.
+    if opened.0 as isize <= 32 && Command::new("notepad.exe").arg(path).spawn().is_err() {
+        log::error!("could not open {}", path.file_name().unwrap_or_default().display());
+    }
+}
+
+/// The settings app if it is there, and otherwise the file itself.
+pub fn open_settings() {
+    let app = std::env::current_exe().map(|exe| exe.with_file_name("custom-desktop-settings.exe"));
+    if app.is_ok_and(|app| Command::new(app).spawn().is_ok()) {
+        return log::info!("settings opened");
+    }
+    if let Some(file) = STATE.with_borrow(|state| state.as_ref().map(|state| state.paths.settings())) {
+        log::info!("settings file opened");
+        open(&file);
+    }
 }
 
 fn choose(window: HWND, choice: Choice) {
@@ -316,7 +333,7 @@ fn choose(window: HWND, choice: Choice) {
         return;
     };
     match choice {
-        Choice::Settings => open(&paths.settings()),
+        Choice::Settings => open_settings(),
         Choice::Logs => open(paths.root()),
         Choice::RefreshGlass => {
             log::info!("glass refreshed by hand");

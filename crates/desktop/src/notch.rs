@@ -35,7 +35,7 @@ use windows::core::{PCWSTR, Result, w};
 
 use crate::apps::Picture;
 use crate::notch_view::{Data, FLOW, NotchView};
-use crate::{clock, cover, fullscreen, monitor, report};
+use crate::{app, clock, cover, fullscreen, monitor, report};
 
 const CLASS: PCWSTR = w!("CustomDesktop.Notch");
 /// A background thread left something in `NEWS`.
@@ -229,7 +229,7 @@ fn watch_media(target: isize) -> Option<Media> {
 /// What can be clicked in this view, and how round it is.
 fn clickable(part: Part, open: bool) -> Option<f32> {
     match part {
-        Part::Previous | Part::PlayPause | Part::Next => Some(14.0),
+        Part::Previous | Part::PlayPause | Part::Next | Part::Settings => Some(14.0),
         Part::Wifi | Part::Bluetooth if open => Some(10.0),
         _ => None,
     }
@@ -493,16 +493,18 @@ impl Window {
         }
     }
 
-    fn mouse_up(&mut self) {
+    /// Returns whether the settings should open.
+    fn mouse_up(&mut self) -> bool {
         let pressed = self.pressed.take();
         if self.dragging.is_some() {
             let _ = unsafe { ReleaseCapture() };
-            return self.stop_dragging();
+            self.stop_dragging();
+            return false;
         }
         // Sliding off a button before letting go cancels the click.
         let part = self.part().map(|(part, _)| part);
         if self.mouse.is_none() || part != pressed {
-            return;
+            return false;
         }
         let open = self.notch.view() == View::Expanded;
         let press = |button| self.media.iter().for_each(|media| media.press(button));
@@ -513,12 +515,14 @@ impl Window {
             Some(Part::Wifi) if open => self.switch(Kind::Wifi),
             Some(Part::Bluetooth) if open => self.switch(Kind::Bluetooth),
             Some(Part::AppVolume(index)) => self.mute(index),
+            Some(Part::Settings) => return true,
             _ => {
                 let changed = self.notch.clicked(Instant::now());
                 self.opened(changed);
                 self.update();
             }
         }
+        false
     }
 
     /// Shown right away. If Windows refuses, the next report puts it back.
@@ -604,7 +608,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             with(Window::mouse_down);
         }
         WM_LBUTTONUP => {
-            with(Window::mouse_up);
+            if with(Window::mouse_up) == Some(true) {
+                app::open_settings();
+            }
         }
         WM_CAPTURECHANGED => {
             with(Window::stop_dragging);

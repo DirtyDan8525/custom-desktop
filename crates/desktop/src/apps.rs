@@ -3,22 +3,25 @@
 use std::path::{Path, PathBuf};
 
 use cd_core::dock::{AppId, Pin, Window};
-use cd_core::tint;
+use cd_core::{picture, tint};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW,
     HBITMAP, ReleaseDC,
 };
 use windows::Win32::Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_Link_TargetParsingPath};
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    DesktopWallpaper, IDesktopWallpaper, IShellItem2, IShellItemImageFactory, SHCreateItemFromParsingName,
-    SIIGBF, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY, ShellExecuteW,
+    DesktopWallpaper, IDesktopWallpaper, IShellItem2, IShellItemImageFactory, IShellLinkW,
+    SHCreateItemFromParsingName, SIIGBF, SIIGBF_ICONONLY, SIIGBF_THUMBNAILONLY, ShellExecuteW, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
@@ -26,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNORMAL, SetForegroundWindow, ShowWindowAsync, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use crate::monitor;
 
@@ -70,7 +73,8 @@ fn window_app_id(window: HWND) -> Option<String> {
     }
 }
 
-fn window_program(window: HWND) -> Option<String> {
+/// The path of its program, and its id if it came from a package, such as the Microsoft Store.
+fn window_program(window: HWND) -> Option<(String, Option<String>)> {
     unsafe {
         let mut process = 0;
         GetWindowThreadProcessId(window, Some(&mut process));
@@ -79,9 +83,15 @@ fn window_program(window: HWND) -> Option<String> {
         let mut length = buffer.len() as u32;
         let read =
             QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length);
+        let mut id = [0u16; 256];
+        let mut id_length = id.len() as u32;
+        let packaged =
+            GetApplicationUserModelId(handle, &mut id_length, Some(PWSTR(id.as_mut_ptr()))).is_ok();
         let _ = CloseHandle(handle);
         read.ok()?;
-        Some(String::from_utf16_lossy(&buffer[..length as usize]))
+        // That length includes the zero at the end.
+        let id = packaged.then(|| String::from_utf16_lossy(&id[..id_length.saturating_sub(1) as usize]));
+        Some((String::from_utf16_lossy(&buffer[..length as usize]), id))
     }
 }
 
@@ -93,10 +103,15 @@ pub fn title(window: isize) -> String {
 
 fn describe(window: HWND) -> Window {
     let handle = window.0 as isize;
-    let (id, program) = (window_app_id(window), window_program(window));
+    let (program, package) = window_program(window).unzip();
+    let id = window_app_id(window).or(package.flatten());
     // Store apps all run inside the same Windows program, so only their id says what they are.
     let store_app = id.as_ref().filter(|id| id.contains('!'));
     let (name, launch) = match (store_app, &program) {
+        // All the small ones run inside this one.
+        (Some(id), Some(program)) if file_name(program) != "ApplicationFrameHost" => {
+            (file_name(program), format!("{APPS_FOLDER}{id}"))
+        }
         (Some(id), _) => (title(handle), format!("{APPS_FOLDER}{id}")),
         (None, Some(program)) => (file_name(program), program.clone()),
         (None, None) => (title(handle), String::new()),
@@ -125,12 +140,22 @@ pub fn windows(known: &[Window]) -> Vec<Window> {
         .collect()
 }
 
+fn shortcut_arguments(path: &str) -> windows::core::Result<String> {
+    let mut buffer = [0u16; 1024];
+    unsafe {
+        let shortcut: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        shortcut.cast::<IPersistFile>()?.Load(&HSTRING::from(path), STGM_READ)?;
+        shortcut.GetArguments(&mut buffer)?;
+    }
+    Ok(String::from_utf16_lossy(buffer.split(|unit| *unit == 0).next().unwrap_or_default()))
+}
+
 pub fn read_pin(launch: &str) -> Pin {
     if let Some(id) = launch.strip_prefix(APPS_FOLDER) {
         let name = id.split(['_', '!']).next().unwrap_or(id).to_string();
         return Pin { app: AppId::new(Some(id.into()), None), name, launch: launch.into() };
     }
-    let mut id = None;
+    let (mut id, mut arguments) = (None, String::new());
     let mut program = Some(launch.to_string());
     if launch.to_lowercase().ends_with(".lnk") {
         let shortcut: windows::core::Result<IShellItem2> =
@@ -139,8 +164,9 @@ pub fn read_pin(launch: &str) -> Pin {
             |key| shortcut.as_ref().ok().and_then(|item| unsafe { item.GetString(key) }.ok()).and_then(take);
         id = read(&PKEY_AppUserModel_ID);
         program = read(&PKEY_Link_TargetParsingPath);
+        arguments = shortcut_arguments(launch).unwrap_or_default();
     }
-    Pin { app: AppId::new(id, program), name: file_name(launch), launch: launch.into() }
+    Pin { app: AppId::of_shortcut(id, program, &arguments), name: file_name(launch), launch: launch.into() }
 }
 
 /// The apps pinned to the Windows taskbar right now.
@@ -192,8 +218,27 @@ pub struct Picture {
     pub pixels: Vec<u8>,
 }
 
+/// Made from the biggest one there is, because Windows shrinks them badly.
 pub fn icon(target: &str, size: i32) -> Option<Picture> {
-    picture(target, size, SIIGBF_ICONONLY)
+    const BIGGEST: i32 = 256;
+    let mut best: Option<(Picture, f32)> = None;
+    for wanted in [BIGGEST, 48, 32] {
+        let Some(found) = picture(target, wanted, SIIGBF_ICONONLY) else { continue };
+        // A small icon lost in a big picture. The smaller picture then has the same icon, but
+        // filling it. Some icons just have a wide margin, and that does not get better.
+        let filled = picture::filled(&found.pixels, found.width as usize);
+        if best.as_ref().is_none_or(|(_, before)| filled > before + 0.2) {
+            best = Some((found, filled));
+        }
+        if filled > 0.5 {
+            break;
+        }
+    }
+    let (Picture { width, height, pixels }, _) = best?;
+    let size = size as u32;
+    let from = (width as usize, height as usize);
+    let pixels = picture::resize(&pixels, from, (size as usize, size as usize));
+    Some(Picture { width: size, height: size, pixels })
 }
 
 /// A small copy of the wallpaper, or `None` if the background is a plain color.
@@ -259,10 +304,7 @@ unsafe fn read_bitmap(bitmap: HBITMAP) -> Option<Picture> {
         if rows == 0 {
             return None;
         }
-        // Very old icons have no transparency at all and would come out invisible.
-        if pixels.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0) {
-            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel[3] = 255);
-        }
+        picture::multiply_alpha(&mut pixels);
         Some(Picture { width: width as u32, height: height as u32, pixels })
     }
 }
