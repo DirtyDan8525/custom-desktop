@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::notch_style::{Item, Items, NotchStyle};
+use crate::widget::Widgets;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -19,6 +20,7 @@ pub struct Settings {
     pub dock: Dock,
     pub start: Start,
     pub notch: NotchStyle,
+    pub widgets: Widgets,
 }
 
 /// Shared by everything we draw, so the dock, notch and widgets always match.
@@ -78,6 +80,7 @@ impl Default for Settings {
             dock: Dock::default(),
             start: Start::default(),
             notch: NotchStyle::default(),
+            widgets: Widgets::default(),
         }
     }
 }
@@ -164,6 +167,7 @@ impl Settings {
         self.dock.gap = self.dock.gap.min(64);
         self.dock.icon_size = self.dock.icon_size.clamp(16, 96);
         self.dock.corner_radius = self.dock.corner_radius.min(48);
+        self.widgets.repair();
         self
     }
 

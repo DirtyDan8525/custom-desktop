@@ -2,8 +2,13 @@
 type = "stack"
 padding = "3%"
 children = [
-  { type = "icon", icon = "picture", size = "40%", color = "faint", when = { not = "{pictures.items}" } },
-  { type = "repeat", each = "{pictures.items}", layout = "stack", most = 5, item = { type = "column", aspect = 0.86, vary_tilt = 13, vary_offset = "6%", padding = ["4%", "4%", "4%", "2%"], gap = "1%", fill = "paper", radius = 3, shadow = true, children = [
+  { type = "stack", fill = "glass", radius = "theme", action = "choose", when = { not = "{pictures.items}" }, children = [
+    { type = "column", justify = "center", align = "center", gap = "5%", children = [
+      { type = "icon", icon = "picture", size = "24%", color = "soft" },
+      { type = "text", text = "Choose pictures", size = "7%", min_size = 11, color = "soft", align = "center", when = { wider_than = 110 } },
+    ] },
+  ] },
+  { type = "repeat", each = "{pictures.items}", layout = "stack", most = 4, item = { type = "column", action = "next_picture", aspect = 0.86, vary_tilt = 9, vary_offset = "6%", padding = ["4%", "4%", "4%", "2%"], gap = "1%", fill = "paper", radius = 3, shadow = true, children = [
     { type = "image", image = "{item.image}", radius = 2, grow = 1 },
     # The white strip below the photo, with the caption if there is one.
     { type = "stack", height = "15%", children = [{ type = "text", text = "{item.caption}", size = "6%", min_size = 7, color = "ink", align = "center" }] },

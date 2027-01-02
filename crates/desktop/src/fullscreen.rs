@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetTimer, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
-use crate::{app, dock, monitor};
+use crate::{app, dock, monitor, widgets};
 
 /// On the app's main window.
 pub const TIMER: usize = 1;
@@ -117,6 +117,7 @@ pub fn check() -> bool {
     WAITING.set(false);
     let on = is_covered();
     dock::windows_moved();
+    widgets::windows_moved();
     ON.replace(on) != on
 }
 

@@ -125,16 +125,25 @@ pub enum Action {
     PlayPause,
     Next,
     Previous,
+    /// Write a new task.
+    Add,
+    /// Show the next picture on top.
+    NextPicture,
+    /// Choose which pictures to show, where the weather is, or which calendars there are.
+    Choose,
 }
 
 impl Action {
     /// The word for it, and the data the widget must ask for to be allowed to use it.
-    pub const ALL: [(&str, Self, &str); 5] = [
+    pub const ALL: [(&str, Self, &str); 8] = [
         ("tick", Self::Tick, "tasks"),
         ("edit", Self::Edit, "notes"),
         ("play_pause", Self::PlayPause, "media"),
         ("next", Self::Next, "media"),
         ("previous", Self::Previous, "media"),
+        ("add", Self::Add, "tasks"),
+        ("next_picture", Self::NextPicture, "pictures"),
+        ("choose", Self::Choose, ""),
     ];
 }
 

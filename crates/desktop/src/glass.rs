@@ -77,6 +77,11 @@ pub fn read_wallpaper() -> bool {
     COLOR.replace(color) != color
 }
 
+/// The color of the glass, and how strong it is, from 0 to 100.
+pub fn color() -> (tint::Color, u32) {
+    (COLOR.get(), LOOK.with_borrow(|look| look.glass_strength))
+}
+
 /// What decides whether Windows can blur.
 #[derive(Debug)]
 pub struct Conditions {
@@ -125,6 +130,8 @@ fn allow_blur(window: HWND, on: bool) {
 pub struct Glass {
     /// Goes on top of the glass and is cut off at its edges.
     pub inside: ContainerVisual,
+    /// In front of the glass, and as large as the window.
+    pub over: ContainerVisual,
     window: HWND,
     hanging: bool,
     studio: Rc<Studio>,
@@ -160,7 +167,10 @@ impl Glass {
         body.SetRelativeOffsetAdjustment(Vector3 { x: 0.5, y: 0.0, z: 0.0 })?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         body.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
+        let over = compositor.CreateContainerVisual()?;
+        over.SetRelativeSizeAdjustment(whole)?;
         root.Children()?.InsertAtTop(&body)?;
+        root.Children()?.InsertAtTop(&over)?;
 
         let backdrop = compositor.CreateSpriteVisual()?;
         backdrop.SetRelativeSizeAdjustment(whole)?;
@@ -176,7 +186,12 @@ impl Glass {
         layers.InsertAtTop(&inside)?;
 
         decide();
-        Ok(Self { inside, body, shape, backdrop, tint, target, studio, window, hanging })
+        Ok(Self { inside, over, body, shape, backdrop, tint, target, studio, window, hanging })
+    }
+
+    /// Hides the glass, but not what is over it.
+    pub fn show(&self, on: bool) -> Result<()> {
+        self.body.SetIsVisible(on)
     }
 
     /// Asks Windows for the blur from the start. On some computers it comes out black until this

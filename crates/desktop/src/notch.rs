@@ -234,6 +234,16 @@ pub fn rebuild() {
     });
 }
 
+/// The name of an icon and the temperature, or nothing if that is not known or not wanted.
+pub fn weather_changed(now: Option<(&'static str, String)>) {
+    with(|notch| {
+        if !sample::is_on() && notch.data.weather != now {
+            notch.data.weather = now;
+            notch.update();
+        }
+    });
+}
+
 pub fn fullscreen_changed() {
     with(|notch| {
         if notch.notch.set_fullscreen(Instant::now(), fullscreen::is_on()) {

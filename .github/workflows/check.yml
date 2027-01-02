@@ -33,10 +33,15 @@ jobs:
         timeout-minutes: 5
         run: cargo test -p cd-win --test live --locked -- --ignored --nocapture
       - name: Build
+        id: build
         run: cargo build --workspace --release --locked
       - name: Run it
         shell: pwsh
         run: ./tests/smoke.ps1
+      - name: Widgets
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: pwsh
+        run: ./tests/widgets.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

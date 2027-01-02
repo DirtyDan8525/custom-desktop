@@ -1,21 +1,23 @@
 # A large picture of the weather, and a bar per day from its coldest to its warmest moment.
-type = "column"
-padding = "7%"
-gap = "3%"
+type = "stack"
 fill = "glass"
 radius = "theme"
 children = [
-  { type = "stack", grow = 5, children = [
-    { type = "row", justify = "end", children = [{ type = "icon", icon = "{weather.icon}", size = "50%", color = "accent" }] },
-    { type = "column", justify = "end", children = [
-      { type = "text", text = "{weather.temp:0|--}\u00b0", font = "display", weight = 700, size = "30%" },
+  { type = "text", text = "{weather.status|Choose a place}", size = "9%", min_size = 11, color = "soft", align = "center", action = "choose", when = { not = "{weather.icon}" } },
+  { type = "column", padding = "8%", gap = "4%", when = { value = "{weather.icon}" }, children = [
+    { type = "row", grow = 5, align = "center", children = [
+      { type = "column", grow = 1, justify = "center", children = [
+        { type = "text", text = "{weather.place}", size = "8%", min_size = 11, weight = 600, when = { taller_than = 150 } },
+        { type = "text", text = "{weather.temp:0|--}\u00b0", font = "display", weight = 300, size = "30%" },
+        { type = "text", text = "{weather.condition}", size = "7%", min_size = 11, color = "soft", when = { taller_than = 110 } },
+      ] },
+      { type = "icon", icon = "{weather.icon}", size = "36%" },
     ] },
+    { type = "repeat", each = "{weather.days}", layout = "column", item_min = 20, item_max = 30, gap = 2, grow = 4, when = { taller_than = 200, wider_than = 150 }, item = { type = "row", gap = 8, align = "center", children = [
+      { type = "text", text = "{item.name}", size = 12, weight = 600, width = 38 },
+      { type = "text", text = "{item.low:0|--}\u00b0", size = 12, color = "soft", width = 30, align = "end" },
+      { type = "shape", shape = "bar", from = "{item.low_at}", to = "{item.high_at}", color = "warm", fill = "panel", radius = "50%", height = 5, grow = 1 },
+      { type = "text", text = "{item.high:0|--}\u00b0", size = 12, weight = 600, width = 30 },
+    ] } },
   ] },
-  { type = "text", text = "{weather.condition}", size = "8%", min_size = 10, color = "soft", when = { taller_than = 110 } },
-  { type = "repeat", each = "{weather.days}", layout = "column", item_min = 20, item_max = 30, gap = 2, grow = 4, when = { taller_than = 200, wider_than = 150 }, item = { type = "row", gap = 8, align = "center", children = [
-    { type = "text", text = "{item.name}", size = 12, color = "soft", width = 34 },
-    { type = "text", text = "{item.low:0|--}\u00b0", size = 12, color = "faint", width = 30, align = "end" },
-    { type = "shape", shape = "bar", from = "{item.low_at}", to = "{item.high_at}", color = "warm", fill = "panel", radius = "50%", height = 6, grow = 1 },
-    { type = "text", text = "{item.high:0|--}\u00b0", size = 12, width = 30 },
-  ] } },
 ]

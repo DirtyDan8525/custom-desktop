@@ -15,7 +15,7 @@ children = [
     { type = "text", text = "{media.title|Nothing playing}", size = "8%", min_size = "7%", weight = 600, align = "center" },
     { type = "text", text = "{media.artist}", size = "6.5%", min_size = "6%", color = "soft", align = "center" },
   ] },
-  { type = "row", height = 28, justify = "center", gap = 20, when = { value = "{settings.buttons}", taller_than = 230, wider_than = 150 }, children = [
+  { type = "row", height = 28, justify = "center", gap = 20, when = { value = "{settings.buttons}", not = "{media.idle}", taller_than = 230, wider_than = 150 }, children = [
     { type = "icon", icon = "previous", size = 20, action = "previous" },
     { type = "icon", icon = "pause", size = 24, action = "play_pause", when = { value = "{media.playing}" } },
     { type = "icon", icon = "play", size = 24, action = "play_pause", when = { not = "{media.playing}" } },

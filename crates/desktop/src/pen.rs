@@ -53,7 +53,7 @@ pub enum Side {
 }
 
 pub struct Fonts {
-    factory: IDWriteFactory,
+    pub factory: IDWriteFactory,
     /// For normal and for small text. The newest Windows font has a version drawn for each.
     text: RefCell<[HSTRING; 2]>,
     icons: HSTRING,
@@ -112,6 +112,14 @@ impl Fonts {
         });
         self.formats.borrow_mut().clear();
         log::info!("font: {}", self.text.borrow()[0].to_string_lossy());
+    }
+
+    /// The font for large words and for normal text.
+    pub fn families(&self) -> [String; 2] {
+        let text = self.text.borrow()[0].to_string_lossy();
+        let large =
+            if text == "Segoe UI Variable Text" { "Segoe UI Variable Display".into() } else { text.clone() };
+        [large, text]
     }
 
     fn format(&self, style: Style, side: Side) -> Result<IDWriteTextFormat> {
@@ -212,6 +220,11 @@ impl<'a> Pen<'a> {
             context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             Ok(Self { context, fonts, brush: context.CreateSolidColorBrush(&light(1.0), None)? })
         }
+    }
+
+    /// For drawing something that the pen does not know.
+    pub fn context(&self) -> &ID2D1DeviceContext {
+        self.context
     }
 
     /// One line, in the middle from top to bottom. What does not fit ends in dots.

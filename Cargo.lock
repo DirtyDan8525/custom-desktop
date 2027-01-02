@@ -915,6 +915,7 @@ dependencies = [
  "cd-core",
  "cd-win",
  "log",
+ "toml",
  "windows 0.101.0",
  "windows-numerics 0.101.0",
  "windows-time",

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::desk::Background;
 use super::geometry::{Rect, Size};
 
 /// A screen that is connected now.
@@ -39,7 +40,13 @@ pub struct Placed {
     pub id: u32,
     pub widget: String,
     pub look: String,
+    #[serde(default)]
+    pub background: Background,
+    /// Stays where it is and keeps its size.
+    #[serde(default)]
+    pub locked: bool,
     /// The key of the screen it belongs to.
+    #[serde(default)]
     pub home: String,
     /// Its spot on each screen it has been put on.
     #[serde(default)]
@@ -177,7 +184,7 @@ fn keep_inside(rect: Rect, area: Rect) -> Rect {
 }
 
 /// The nearest spot that is not taken. When the screen is full, the wanted spot after all.
-fn free_spot(wanted: Rect, area: Rect, taken: &[Rect], gap: f32) -> Rect {
+pub fn free_spot(wanted: Rect, area: Rect, taken: &[Rect], gap: f32) -> Rect {
     let free = |rect: &Rect| !taken.iter().any(|other| rect.overlaps(*other));
     if free(&wanted) {
         return wanted;

@@ -7,22 +7,30 @@
 //!
 //! docs/widgets.md explains the files themselves.
 
+pub mod builtin;
+pub mod contents;
+mod desk;
 mod fields;
 mod files;
 mod geometry;
+mod icons;
 mod layout;
 mod manifest;
 mod parse;
 pub mod placement;
 mod scene;
+pub mod secrets;
 mod settings;
+pub mod sight;
 mod solve;
 mod template;
 mod text;
 mod theme;
 mod value;
 
+pub use desk::{Background, GAP, SIZES, Widgets};
 pub use geometry::{Rect, Size, Transform};
+pub use icons::{ICON_SIZE, Ink, Shape, Step, icon};
 pub use layout::{Action, Align, ICONS, Node};
 pub use manifest::{Look, NEEDS, Widget, WidgetError, load, load_all};
 pub use scene::{Command, Draw, Hit, Picture, Scene, Use, Wake, meter_bars};
