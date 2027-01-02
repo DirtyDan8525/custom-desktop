@@ -5,11 +5,14 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
+use cd_core::lists::{Attempt, Device, Network, Networks, Speaker};
 use cd_core::notch::Song;
 use cd_core::progress::{Report, Tracker};
+use cd_win::bluetooth::Devices;
 use cd_win::media::Playing;
 use cd_win::radios::{Radios, Switch};
 use cd_win::volume::{App, AppVolume};
+use cd_win::wifi::Around;
 
 use crate::notch_view::Data;
 
@@ -20,8 +23,12 @@ pub fn is_on() -> bool {
 }
 
 pub fn fill(data: &mut Data) {
-    data.radios =
-        Radios { wifi: Some(Switch::On), network: Some("Blue House".into()), bluetooth: Some(Switch::On) };
+    data.radios = Radios {
+        wifi: Some(Switch::On),
+        network: Some("Blue House".into()),
+        cable: false,
+        bluetooth: Some(Switch::On),
+    };
     let report = Report {
         position: Duration::from_secs(75),
         length: Duration::from_secs(210),
@@ -46,4 +53,48 @@ pub fn fill(data: &mut Data) {
         app("regedit.exe", 0.5, true),
         AppVolume { app: App::System, level: 1.0, muted: false },
     ];
+    let speaker =
+        |id: &str, name: &str, kind, chosen| Speaker { id: id.into(), name: name.into(), kind, chosen };
+    data.speakers = vec![
+        speaker("a", "Headphones (Sample Buds)", "headphones", true),
+        speaker("b", "Speakers (Desk Audio)", "speaker", false),
+        speaker("c", "Screen 27 (Graphics Audio)", "screen", false),
+    ];
+    let device = |id, name: &str, kind, connected, percent, can_connect| Device {
+        id,
+        name: name.into(),
+        kind,
+        connected,
+        percent,
+        can_connect,
+    };
+    data.bluetooth = Devices {
+        all: Some(vec![
+            device(1, "Sample Buds", "headphones", true, Some(72), true),
+            device(2, "Travel Mouse", "mouse", true, Some(35), false),
+            device(3, "Kitchen Speaker", "speaker", false, None, true),
+            device(4, "Big Headphones", "headphones", false, None, true),
+            device(5, "Game Controller", "controller", false, None, false),
+            device(6, "Somebody's Phone with a Long Name", "phone", false, None, false),
+            device(7, "Typewriter", "keyboard", false, None, false),
+        ]),
+        attempt: Some(Attempt { what: 4, on: true, failed: false }),
+    };
+    let network = |name: &str, strength, locked, connected, known: bool| Network {
+        name: name.into(),
+        strength,
+        locked,
+        connected,
+        profile: known.then(|| name.into()),
+    };
+    data.wifi = Around {
+        networks: Networks::Found(vec![
+            network("Blue House", 90, true, true, true),
+            network("Office", 50, true, false, true),
+            network("Library", 80, false, false, false),
+            network("Neighbors upstairs", 40, true, false, false),
+            network("Far away", 12, true, false, false),
+        ]),
+        attempt: None,
+    };
 }

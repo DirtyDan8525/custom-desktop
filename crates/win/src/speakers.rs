@@ -112,7 +112,7 @@ unsafe fn about(device: &IMMDevice) -> Result<Speaker> {
 #[allow(dead_code)]
 mod policy {
     use windows::Win32::Media::Audio::ERole;
-    use windows::core::{IUnknown, PCWSTR, Result, interface_decl};
+    use windows::core::{IUnknown, PCWSTR, interface_decl};
 
     interface_decl! {
         unsafe trait IPolicyConfig(IPolicyConfig_Vtbl, IPolicyConfig_Impl) : IUnknown
