@@ -1,17 +1,17 @@
-//! Where the main screen is, and what is on it.
+//! Where the screens are, and what is on them.
 
 use cd_core::screen::{self, Edges, Seen};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
-    MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
+    MONITOR_DEFAULTTONULL, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowRect, IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY, WS_CAPTION, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    EnumWindows, FindWindowExW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow,
+    GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY, WS_CAPTION,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -34,10 +34,12 @@ fn scale(monitor: HMONITOR) -> f32 {
     dpi as f32 / 96.0
 }
 
-/// `None` for a moment while screens are being switched off or on.
-pub fn primary() -> Option<Screen> {
+/// The screen that was here when we last looked. `None` for a moment while screens are being
+/// switched off or on.
+pub fn screen_at([left, top, right, bottom]: Edges) -> Option<Screen> {
+    let middle = POINT { x: left.midpoint(right), y: top.midpoint(bottom) };
     unsafe {
-        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let monitor = MonitorFromPoint(middle, MONITOR_DEFAULTTONULL);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let known = GetMonitorInfoW(monitor, &mut info).as_bool();
         (known && screen::is_usable(edges(&info.rcMonitor))).then(|| Screen {
@@ -125,24 +127,32 @@ pub fn describe(window: HWND) -> Option<Seen> {
     }
 }
 
-/// Every window that somebody could be looking at, from front to back.
-pub fn windows() -> Vec<Seen> {
+/// Every window that somebody could be looking at, from front to back, with its handle.
+pub fn windows() -> Vec<(isize, Seen)> {
     unsafe extern "system" fn each(window: HWND, list: LPARAM) -> BOOL {
-        let list = unsafe { &mut *(list.0 as *mut Vec<Seen>) };
-        list.extend(describe(window));
+        let list = unsafe { &mut *(list.0 as *mut Vec<(isize, Seen)>) };
+        list.extend(describe(window).map(|seen| (window.0 as isize, seen)));
         true.into()
     }
-    let mut seen: Vec<Seen> = Vec::new();
+    let mut seen: Vec<(isize, Seen)> = Vec::new();
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut seen as isize)) };
     seen
 }
 
-/// Where the Windows taskbar of the main screen is, if it is there.
-pub fn taskbar() -> Option<(HWND, Edges)> {
-    let mut place = RECT::default();
-    unsafe {
-        let window = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).ok()?;
-        GetWindowRect(window, &mut place).ok()?;
-        IsWindowVisible(window).as_bool().then(|| (window, edges(&place)))
+/// The Windows taskbars that are there, with the one of the main screen first.
+pub fn taskbars() -> Vec<(HWND, Edges)> {
+    let mut found = Vec::new();
+    for class in [w!("Shell_TrayWnd"), w!("Shell_SecondaryTrayWnd")] {
+        let mut last = None;
+        while let Ok(window) = unsafe { FindWindowExW(None, last, class, PCWSTR::null()) } {
+            let mut place = RECT::default();
+            let known =
+                unsafe { GetWindowRect(window, &mut place).is_ok() && IsWindowVisible(window).as_bool() };
+            if known {
+                found.push((window, edges(&place)));
+            }
+            last = Some(window);
+        }
     }
+    found
 }

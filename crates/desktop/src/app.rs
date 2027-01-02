@@ -207,6 +207,7 @@ fn apply(settings: &Settings) {
     studio::set_font(&settings.look.font);
     glass::set_look(&settings.look);
     glass::decide();
+    fullscreen::set_order(&settings.monitors);
     match (settings.dock.enabled, dock::is_open()) {
         (true, true) => dock::apply(&settings.dock, &settings.start),
         (false, true) => dock::close(),
@@ -277,11 +278,12 @@ fn redraw_all() {
 fn timer(timer: usize) {
     let _ = unsafe { KillTimer(main_window(), timer) };
     match timer {
-        fullscreen::TIMER => {
+        fullscreen::TIMER | fullscreen::RETURN_TIMER => {
             if fullscreen::check() {
-                dock::fullscreen_changed();
-                notch::fullscreen_changed();
+                dock::change_screen();
+                notch::change_screen();
             }
+            dock::windows_moved();
         }
         LOOK_TIMER => {
             let blur_changed = glass::decide();
@@ -294,6 +296,7 @@ fn timer(timer: usize) {
             glass::read_wallpaper();
             dock::set_up_glass_again();
             notch::set_up_glass_again();
+            fullscreen::screens_changed();
             redraw_all();
             fullscreen::check_soon();
             report::screens();
@@ -379,6 +382,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         SETTINGS_CHANGED => reload_settings(),
         WM_TIMER => timer(wparam.0),
         WM_DISPLAYCHANGE => {
+            fullscreen::screens_changed();
             dock::screens_changed();
             notch::redraw();
             fullscreen::check_soon();

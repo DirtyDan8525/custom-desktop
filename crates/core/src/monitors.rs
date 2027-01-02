@@ -17,15 +17,13 @@ const COMPACT: f32 = 0.85;
 /// In units of 100 % scale.
 const NARROW: f32 = 1100.0;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Monitor {
     /// Belongs to the hardware, and stays the same when other monitors come and go.
     pub id: String,
     /// What is printed on it, such as `LG ULTRAGEAR`.
     pub name: String,
     pub area: Edges,
-    /// 1.5 means 150 %.
-    pub scale: f32,
     pub primary: bool,
 }
 
@@ -266,7 +264,7 @@ mod tests {
     const SAMSUNG: &str = r"\\?\DISPLAY#SAM0001#5&1&0&UID3#{g}";
 
     fn monitor(id: &str, name: &str, area: Edges, primary: bool) -> Monitor {
-        Monitor { id: id.into(), name: name.into(), area, scale: 1.0, primary }
+        Monitor { id: id.into(), name: name.into(), area, primary }
     }
 
     /// The main one, one above it, and an upright one to the left.

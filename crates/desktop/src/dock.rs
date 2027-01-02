@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use cd_core::autohide::{self, AutoHide, Place};
 use cd_core::dock::{Click, Item, Layout, Model, Pin, Window};
+use cd_core::monitors::{self, Part};
 use cd_core::start::place::{Around, Rect};
 use cd_core::{screen, settings};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -32,7 +33,7 @@ use windows::core::{HSTRING, PCWSTR, Result, w};
 use crate::dock_view::{DockView, FLOW};
 use crate::edge::Edge;
 use crate::start::{self, Menu};
-use crate::{apps, fullscreen, monitor, report};
+use crate::{apps, fullscreen, monitor, report, studio};
 
 const CLASS: PCWSTR = w!("CustomDesktop.Dock");
 const APPBAR: u32 = WM_APP + 10;
@@ -68,7 +69,9 @@ struct Dock {
     hiding: AutoHide,
     shown: Place,
     edge: Edge,
-    /// The main screen, and the height that the dock stands on.
+    /// Sliding out of a screen, to come back on another one.
+    leaving: bool,
+    /// The screen it is on, and the height that it stands on.
     screen: RECT,
     floor: i32,
     /// The window is wider than the dock while that shrinks.
@@ -160,6 +163,7 @@ pub fn open(
             hiding: AutoHide::default(),
             shown: Place::Gone,
             edge,
+            leaving: false,
             screen: RECT::default(),
             floor: 0,
             width: 0,
@@ -215,19 +219,20 @@ pub fn apply(settings: &settings::Dock, start: &settings::Start) {
 /// Windows were opened, moved or closed. Gets out of their way, or comes back.
 pub fn windows_moved() {
     with(|dock| {
-        // Only real apps. There are all kinds of invisible helpers that lie over everything.
-        let seen: Vec<_> =
-            dock.known.iter().filter_map(|window| monitor::describe(HWND(window.handle as _))).collect();
-        let (width, height) = (dock.layout.width(), dock.layout.height());
-        let left = screen::middle(monitor::edges(&dock.screen), width);
-        let top = dock.floor - dock.layout.gap - height;
-        dock.hiding.set_crowded(autohide::is_crowded([left, top, left + width, top + height], &seen));
+        dock.look_around();
         dock.show_or_hide();
     });
 }
 
-pub fn fullscreen_changed() {
-    with(Dock::show_or_hide);
+/// A game started or ended somewhere, so the dock may have to go to another screen or hide.
+pub fn change_screen() {
+    with(|dock| {
+        if fullscreen::is_hidden(Part::Dock) {
+            dock.show_or_hide();
+        } else {
+            dock.place();
+        }
+    });
 }
 
 /// The mouse touched the line at the bottom of the screen.
@@ -327,7 +332,7 @@ unsafe extern "system" fn cloaked(
 }
 
 fn watch_taskbar() -> HWINEVENTHOOK {
-    let Some((taskbar, _)) = monitor::taskbar() else { return HWINEVENTHOOK::default() };
+    let Some((taskbar, _)) = monitor::taskbars().first().copied() else { return HWINEVENTHOOK::default() };
     let (mut process, event) = (0, EVENT_OBJECT_LOCATIONCHANGE);
     unsafe {
         let thread = GetWindowThreadProcessId(taskbar, Some(&mut process));
@@ -344,7 +349,7 @@ unsafe extern "system" fn taskbar_moved(
     _: u32,
     _: u32,
 ) {
-    if object == 0 && child == 0 && monitor::taskbar().is_some_and(|(taskbar, _)| taskbar == window) {
+    if object == 0 && child == 0 && monitor::taskbars().iter().any(|(taskbar, _)| *taskbar == window) {
         with(Dock::refresh_soon);
     }
 }
@@ -365,22 +370,50 @@ impl Dock {
     }
 
     /// Where the dock stands, without reserving anything.
-    fn free_floor(main: &monitor::Screen) -> i32 {
-        let taskbar = monitor::taskbar().map(|(_, place)| place);
-        autohide::floor(monitor::edges(&main.whole), monitor::edges(&main.free), taskbar)
+    fn free_floor(screen: &monitor::Screen) -> i32 {
+        let (whole, free) = (monitor::edges(&screen.whole), monitor::edges(&screen.free));
+        let taskbars = monitor::taskbars();
+        let floors = taskbars.iter().map(|(_, place)| autohide::floor(whole, free, Some(*place)));
+        floors.min().unwrap_or(free[3])
+    }
+
+    /// Where the dock should be. An open Start menu stays where it is for now.
+    fn target(&self) -> Option<monitor::Screen> {
+        let here = monitor::edges(&self.screen);
+        let stay = self.menu.is_open() && fullscreen::is_usable(here);
+        if stay { monitor::screen_at(here) } else { fullscreen::screen(Part::Dock) }
+    }
+
+    /// Notices what lies over the dock.
+    fn look_around(&mut self) {
+        // Only real apps. There are all kinds of invisible helpers that lie over everything.
+        let seen: Vec<_> =
+            self.known.iter().filter_map(|window| monitor::describe(HWND(window.handle as _))).collect();
+        let (width, height) = (self.layout.width(), self.layout.height());
+        let left = screen::middle(monitor::edges(&self.screen), width);
+        let top = self.floor - self.layout.gap - height;
+        self.hiding.set_crowded(autohide::is_crowded([left, top, left + width, top + height], &seen));
     }
 
     fn floor_moved(&self) -> bool {
         !self.settings.reserve_space
-            && monitor::primary().is_some_and(|main| Self::free_floor(&main) != self.floor)
+            && !self.leaving
+            && self.target().is_some_and(|screen| Self::free_floor(&screen) != self.floor)
     }
 
     /// Works out the size, reserves the space, moves the window and draws.
     fn place(&mut self) {
         // Windows tells us again once the screen is back.
-        let Some(main) = monitor::primary() else { return };
-        let layout = Layout::new(&self.settings, main.scale, self.model.items());
-        self.layout = if self.menu.has_button() { layout.with_start() } else { layout };
+        let Some(main) = self.target() else { return };
+        // The new screen gets it once it has left the old one.
+        if self.leaving || self.leave(&main) {
+            return;
+        }
+        let (items, button) = (self.model.items(), self.menu.has_button());
+        self.layout = monitors::dock_layout(monitor::edges(&main.whole), main.scale, |scale| {
+            let layout = Layout::new(&self.settings, scale, items);
+            if button { layout.with_start() } else { layout }
+        });
         self.scale = main.scale;
         let floor = if self.settings.reserve_space {
             self.reserve_space(main.whole)
@@ -416,12 +449,51 @@ impl Dock {
         {
             // The window is already there, so the dock catches up.
             view.slide(Some(risen as f32), 0.0);
+        } else if let Some(view) = &self.view
+            && self.shown == Place::Out
+            && moved
+        {
+            // Its screen is gone.
+            view.slide(Some((self.layout.height() + self.layout.gap) as f32), 0.0);
         }
         self.settle_soon();
         if let Some((x, y)) = self.mouse() {
             self.hover_at(x, y);
         }
+        if moved {
+            self.edge.hide();
+            self.look_around();
+            if self.shown == Place::Tucked {
+                self.shown = Place::Gone;
+            }
+        }
         self.show_or_hide();
+    }
+
+    /// Starts to slide out if the dock has to go to another screen. Returns false if it can go there
+    /// right now.
+    fn leave(&mut self, to: &monitor::Screen) -> bool {
+        let other = self.screen != to.whole && fullscreen::is_there(monitor::edges(&self.screen));
+        if !other || self.shown != Place::Out || !studio::moves() {
+            return false;
+        }
+        if self.menu.is_open() {
+            self.close_menu();
+        }
+        let Some(view) = &self.view else { return false };
+        view.slide(None, (self.layout.height() + self.layout.gap) as f32);
+        self.leaving = true;
+        self.settle_soon();
+        true
+    }
+
+    /// The dock is below the edge of the old screen.
+    fn arrive(&mut self) {
+        self.leaving = false;
+        let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
+        self.shown = Place::Gone;
+        self.forget_mouse(Instant::now());
+        self.place();
     }
 
     /// What the Start menu has to fit to.
@@ -452,7 +524,7 @@ impl Dock {
 
     fn open_menu(&mut self) -> bool {
         // Nothing covers a game.
-        if self.menu.is_open() || fullscreen::is_on() {
+        if self.menu.is_open() || self.leaving || fullscreen::is_hidden(Part::Dock) {
             return false;
         }
         self.hiding.set_menu(Instant::now(), true);
@@ -475,6 +547,10 @@ impl Dock {
         self.hiding.set_menu(Instant::now(), false);
         self.show_or_hide();
         self.settle_soon();
+        // It may have to go to another screen, which waited for this.
+        if fullscreen::screen(Part::Dock).is_some_and(|screen| screen.whole != self.screen) {
+            post(self.window, PLACE);
+        }
         before
     }
 
@@ -501,6 +577,9 @@ impl Dock {
 
     /// Nothing moves any more.
     fn settled(&mut self) {
+        if self.leaving {
+            return self.arrive();
+        }
         if let Some(view) = &mut self.view {
             view.settled();
         }
@@ -517,8 +596,13 @@ impl Dock {
 
     fn show_or_hide(&mut self) {
         let now = Instant::now();
+        let hidden = fullscreen::is_hidden(Part::Dock);
+        if self.leaving && !hidden {
+            return;
+        }
+        self.leaving = false;
         self.hiding.enabled = self.settings.auto_hide;
-        self.hiding.fullscreen = fullscreen::is_on();
+        self.hiding.fullscreen = hidden;
         let empty = self.model.items().is_empty() && !self.layout.has_start() && !self.menu.is_open();
         let place = if empty { Place::Gone } else { self.hiding.place(now) };
         if place == Place::Gone && self.menu.is_open() {
