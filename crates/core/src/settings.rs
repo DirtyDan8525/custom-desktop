@@ -76,6 +76,7 @@ impl Default for Settings {
             start_with_windows: false,
             look: Look::default(),
             dock: Dock::default(),
+            start: Start::default(),
             notch: NotchStyle::default(),
         }
     }
