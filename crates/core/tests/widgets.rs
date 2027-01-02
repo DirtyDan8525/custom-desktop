@@ -313,11 +313,12 @@ fn clicks_reach_the_right_item() {
 #[test]
 fn missing_readings_leave_no_trace() {
     let stats = widget("pc-stats");
-    let only_gpu = Value::map([("gpu", Value::map([("temp", 61.0.into())]))]);
+    let gpu = Value::map([("name", Value::from("Graphics")), ("use", 0.25.into())]);
+    let only_gpu = Value::map([("gpu", gpu.clone()), ("parts", Value::List(vec![gpu]))]);
     let setup = Setup::new(&stats, Value::map([("system", only_gpu)]));
     let look = stats.look("numbers");
     let scene = solve(&look.layout, look.size, 1.0, &setup.env(), &Estimate);
-    assert_eq!(words(&scene), ["61\u{b0}", "GPU"]);
+    assert_eq!(words(&scene), ["25%", "Graphics"]);
 }
 
 #[test]

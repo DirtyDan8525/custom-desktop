@@ -69,7 +69,7 @@ Every part can also have `when`, `grow`, `width`, `height`, `aspect`, `padding`,
 
 **Colours** are names from the theme, so a widget follows the tint that somebody picked: `text`, `soft`, `faint`, `line`, `accent`, `on_accent`, `glass`, `panel`, `paper`, `ink`, `shadow`, `warm`, `cool`. Fixed colours are refused. A colour can also come from a setting or from the data.
 
-**`action`** makes a part clickable: `tick` (with `target = "{item.id}"`), `edit`, `play_pause`, `next`, `previous`. The app does the work.
+**`action`** makes a part clickable: `tick` (with `target = "{item.id}"`), `edit`, `play_pause`, `next`, `previous`, `add` (a new task), `next_picture`, `choose` (the place for the weather, the pictures or the calendars). The app does the work.
 
 ## Values
 
@@ -78,6 +78,7 @@ Every part can also have `when`, `grow`, `width`, `height`, `aspect`, `padding`,
 | Format | Result |
 |---|---|
 | `clock` | 9:05 PM or 21:05, as the person prefers |
+| `short` | The same without AM and PM |
 | `h` `hh` `H` `HH` `m` `mm` `s` `ss` `tt` | Hour, minute, second, AM or PM |
 | `d` `dd` `ddd` `dddd` `M` `MM` `MMM` `MMMM` `yy` `yyyy` | Day, weekday, month, year |
 | `0` `0.0` `0.00` | A number with that many decimals |
@@ -91,11 +92,11 @@ Anything that is unavailable is simply missing, so add a `|fallback` or a `when`
 | `time` | A time, with `hour`, `minute`, `second`, `day`, `month`, `year`, `hour_angle`, `minute_angle`, `second_angle`, `day_progress` |
 | `weather` | `temp`, `high`, `low` (numbers, in the person's unit), `condition`, `icon`, `place`, and `days`: a list with `name`, `icon`, `high`, `low`, and `low_at`, `high_at` (0 to 1, the place between the coldest and warmest of all days) |
 | `calendar` | `events`: a list with `title`, `location`, `day`, `start`, `end` (times), `note` ("All day" or "Ongoing" when there is no `start`), `calendar`, `color`. `month`: `name`, `year`, `weekdays` (7), `days` (42) with `number`, `today`, `other` (not this month), `busy`, `color` |
-| `media` | `title`, `artist`, `album`, `cover` (a picture), `progress` (0 to 1), `playing` |
+| `media` | `title`, `artist`, `album`, `cover` (a picture), `progress` (0 to 1), `playing`, `idle` (there is no player) |
 | `pictures` | `items`: a list with `image` and `caption` |
 | `system` | `cpu`, `gpu`, `memory`, each with `name`, `icon`, `use` (0 to 1) and `temp`. `parts`: a list of the same |
 | `batteries` | `devices`: a list with `name`, `kind` (an icon), `level` (0 to 1), `charging` |
-| `tasks` | `name`, and `items`: a list with `id`, `title`, `done`, `due` |
+| `tasks` | `items`: a list with `id`, `title`, `done`, and `left`, how many are not done |
 | `notes` | `text`, one for each widget on the desktop |
 | `sound` | `levels`: a list of numbers from 0 to 1, for a `meter` |
 

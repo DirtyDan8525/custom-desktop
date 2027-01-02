@@ -26,7 +26,7 @@ use windows::core::{HSTRING, Result, w};
 use crate::apps::Picture;
 
 /// Sizes go up in steps, so that making a widget a little larger does not read the file again.
-const STEP: u32 = 256;
+const STEP: u32 = 128;
 const LARGEST: u32 = 2560;
 
 #[derive(Clone)]

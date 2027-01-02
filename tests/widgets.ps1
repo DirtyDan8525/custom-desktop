@@ -232,6 +232,52 @@ Start-Sleep 5
 [Desk]::CloseDialogs(); Start-Sleep 1
 Shot "widgets-second"
 Idle "ten others, with readings"
+
+# Typing in a note and a task, and ticking one.
+function Big([string]$Name, [int]$Left) { foreach ($w in [Desk]::All("CustomDesktop.Widget", $Name)) { $r = [Desk]::Place($w); if ($r.L -eq $Left) { return $r } } }
+[Desk]::CloseDialogs()
+$r = Big "Sticky note" 40
+Click ($r.L + 90) ($r.B - 60)
+Wait-Until "a click opens the note" { Editor }
+Start-Sleep -Milliseconds 400
+Type-Keys "{ENTER}Typed with a real keyboard"
+Start-Sleep -Milliseconds 300
+Shot "widgets-note" $r
+Click 1500 300
+Wait-Until "a click somewhere else saves it" { (Get-Content "$data/widget-contents.toml" -Raw) -match "Typed with a real keyboard" }
+$r = Big "To do" 340
+Click ($r.L + 60) ($r.B - 28)
+Wait-Until "a new task can be written" { Editor }
+Start-Sleep -Milliseconds 400
+Type-Keys "Fix the gate{ENTER}"
+Wait-Until "the task is saved" { (Get-Content "$data/widget-contents.toml" -Raw) -match "Fix the gate" }
+Click ($r.L + 26) ($r.T + 61)
+Wait-Until "a click ticks it" { ([regex]::Matches((Get-Content "$data/widget-contents.toml" -Raw), "done = true")).Count -eq 2 }
+
+# A public calendar with holidays, added from the menu.
+$r = Big "Calendar" 340
+Click ($r.L + 100) ($r.T + 60) -Right
+Wait-Until "the calendar has a menu" { Menu }
+Start-Sleep -Milliseconds 300
+Type-Keys "{DOWN}{ENTER}"
+Wait-Until "it asks for the address" { Editor }
+Start-Sleep -Milliseconds 400
+Type-Keys "https://calendar.google.com/calendar/ical/en.usa{%}23holiday{%}40group.v.calendar.google.com/public/basic.ics{ENTER}"
+foreach ($i in 1..80) { if (Log-Has "events in the coming weeks") { break }; Start-Sleep -Milliseconds 250 }
+Write-Host "calendar read: $(Log-Has 'events in the coming weeks')"
+if (Select-String -Path "$data/*.log", "$data/settings.toml", "$data/widget-contents.toml", "$data/widget-secrets.bin" -Pattern "group.v.calendar" -Quiet) { throw "the calendar address can be read" }
+$player = if (Test-Path "$Bin/examples/player.exe") { Start-Process "$Bin/examples/player.exe" -PassThru -NoNewWindow }
+Start-Sleep 7
+Shot "widgets-second-used"
+if ($player) { Stop-Process -Id $player.Id -Force }
+
+# A window over all of them.
+$form = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',"Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Cover'; `$f.WindowState = 'Maximized'; `$f.Add_Shown({ `$f.Activate() }); [Windows.Forms.Application]::Run(`$f)"
+Start-Sleep 5
+Shot "widgets-covered" @{ L = 0; T = 0; R = 700; B = 300 }
+Idle "covered by a window"
+Stop-Process -Id $form.Id -Force
+Start-Sleep 2
 $plain = $second -replace "home = 'test'", "home = 'test'`nbackground = 'none'"
 Set-Content "$data/settings.toml" "version = 1`n$plain"
 Start-Sleep 4

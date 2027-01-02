@@ -466,7 +466,9 @@ impl Desk {
     }
 
     fn media_values(&self) -> Value {
-        let Some(playing) = &self.playing else { return Value::map([("playing", Value::from(false))]) };
+        let Some(playing) = &self.playing else {
+            return Value::map([("playing", Value::from(false)), ("idle", true.into())]);
+        };
         let cover = playing.cover.as_ref().map_or(Value::Nothing, |_| Value::Image(self.cover_name()));
         let progress = playing.progress.map_or(Value::Nothing, |progress| {
             // In steps, so that a bar is not drawn again for less than a pixel.
@@ -505,9 +507,8 @@ impl Desk {
         let look = item.widget.look(&item.placed.look);
         let mut scene = solve(&look.layout, size, item.at.scale, &env, &studio.fonts);
         scene.set_background(item.placed.background);
-        let side = item.at.rect.width.max(item.at.rect.height) * 0.9;
         let pictures = &self.pictures;
-        let find = |picture: &Picture| match picture {
+        let find = |picture: &Picture, side: f32| match picture {
             Picture::File(path) => pictures.get(&path.to_string_lossy(), side),
             Picture::Shared(name) => pictures.get(name, side),
         };

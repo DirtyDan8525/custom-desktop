@@ -113,8 +113,8 @@ struct Canvas<'a> {
     round: ID2D1StrokeStyle,
 }
 
-/// Gives the pixels of a picture, if they are there already.
-pub type FindPicture<'a> = &'a dyn Fn(&Picture) -> Option<std::rc::Rc<apps::Picture>>;
+/// Gives the pixels of a picture, if they are there already. The shorter side should be this long.
+pub type FindPicture<'a> = &'a dyn Fn(&Picture, f32) -> Option<std::rc::Rc<apps::Picture>>;
 
 /// Draws everything except moving bars, which are not part of the picture.
 pub fn draw(pen: &Pen<'_>, fonts: &Fonts, commands: &[Command], find: FindPicture<'_>) -> Result<()> {
@@ -188,7 +188,7 @@ impl Canvas<'_> {
             Draw::Text { rect, text, font, color: paint, align, lines, cut } => {
                 self.text(*rect, text, font, color(*paint, opacity), *align, *lines, *cut)?;
             }
-            Draw::Image { rect, radius, image, whole } => match find(image) {
+            Draw::Image { rect, radius, image, whole } => match find(image, rect.width.max(rect.height)) {
                 Some(picture) => self.picture(&picture, *rect, *radius, *whole, opacity)?,
                 None => self.fill(*rect, *radius, color(Rgba::new(128, 132, 140), 0.25 * opacity)),
             },
