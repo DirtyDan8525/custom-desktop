@@ -30,6 +30,17 @@ function Log-Has([string]$Name, [string]$Text) {
     (Test-Path $file) -and (Select-String -Path $file -SimpleMatch $Text -Quiet)
 }
 
+# This machine has next to no apps in its Start menu, so it gets some while ours is running.
+function Add-Apps {
+    $shell = New-Object -ComObject WScript.Shell
+    $folder = Join-Path $env:APPDATA "Microsoft/Windows/Start Menu/Programs"
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    foreach ($app in "Notepad=notepad", "Character Map=charmap", "Calculator=calc", "Task Manager=taskmgr", "Registry Editor=regedt32", "Resource Monitor=resmon", "System Information=msinfo32", "Disk Cleanup=cleanmgr", "Magnifier=magnify", "On-Screen Keyboard=osk", "Snipping Tool=snippingtool", "Remote Desktop Connection=mstsc", "Windows Explorer=explorer", "System Configuration=msconfig", "Performance Monitor=perfmon", "Volume Mixer=sndvol") {
+        $name, $file = $app -split "="
+        $path = "$env:SystemRoot\System32\$file.exe", "$env:SystemRoot\$file.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if ($path) { $link = $shell.CreateShortcut("$folder\$name.lnk"); $link.TargetPath = $path; $link.Save() }
+    }
+}
 $theme = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 Write-Host "transparency effects were: $((Get-ItemProperty $theme -ErrorAction SilentlyContinue).EnableTransparency)"
 Set-ItemProperty $theme EnableTransparency 1 -Type DWord
@@ -205,7 +216,11 @@ function Small-Frames([string]$Name) {
     Write-Host "$Name after $(($times | ForEach-Object { $_ - $times[0] }) -join ', ') ms"
     Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
 }
-Wait-Until "the Start menu knows the apps" { Log-Has desktop "Start menu:" }
+Write-Host "Windows lists $((Get-StartApps).Count) apps"
+Add-Apps
+Wait-Until "Windows lists the new apps" { (Get-StartApps).Name -contains "Notepad" }
+Write-Host "Windows lists $((Get-StartApps).Count) apps"
+Wait-Until "the Start menu notices them" { [int]((Select-String "$data/desktop.log" -Pattern 'Start menu: (\d+) apps').Matches | Select-Object -Last 1).Groups[1].Value -gt 10 }
 [Ui]::Click(200, 95)
 Start-Sleep 1
 $front = [Ui]::GetForegroundWindow()
