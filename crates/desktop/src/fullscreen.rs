@@ -1,18 +1,21 @@
-//! Notices when a game or a film fills the main screen, so that the dock and the notch can hide.
+//! Notices when a game or a film fills the main screen, so that the dock and the notch can hide, and
+//! tells the dock about windows that want its place.
 //!
 //! Nothing keeps looking. Windows tells us when another window comes to the front, and when the
 //! one in front moves or changes size. Then we look once, a moment later.
 
 use std::cell::{Cell, RefCell};
 
+use cd_core::screen;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow, GetWindowThreadProcessId,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GetForegroundWindow, GetWindowThreadProcessId,
     SetTimer, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
-use crate::{app, monitor};
+use crate::{app, dock, monitor};
 
 /// On the app's main window.
 pub const TIMER: usize = 1;
@@ -20,6 +23,8 @@ pub const TIMER: usize = 1;
 const DELAY: u32 = 150;
 
 struct Hooks {
+    /// Minimizing, restoring and the end of a move, in any program.
+    changed: [HWINEVENTHOOK; 2],
     front: HWINEVENTHOOK,
     /// Only listens to the program that is in front.
     moved: HWINEVENTHOOK,
@@ -32,8 +37,12 @@ thread_local! {
 }
 
 fn hook(event: u32, process: u32, thread: u32) -> HWINEVENTHOOK {
+    hook_all(event, event, process, thread)
+}
+
+fn hook_all(first: u32, last: u32, process: u32, thread: u32) -> HWINEVENTHOOK {
     let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
-    unsafe { SetWinEventHook(event, event, None, Some(happened), process, thread, flags) }
+    unsafe { SetWinEventHook(first, last, None, Some(happened), process, thread, flags) }
 }
 
 fn watch_front() -> HWINEVENTHOOK {
@@ -44,13 +53,20 @@ fn watch_front() -> HWINEVENTHOOK {
 }
 
 pub fn start() {
-    HOOKS.set(Some(Hooks { front: hook(EVENT_SYSTEM_FOREGROUND, 0, 0), moved: watch_front() }));
-    ON.set(look());
+    HOOKS.set(Some(Hooks {
+        changed: [
+            hook(EVENT_SYSTEM_MOVESIZEEND, 0, 0),
+            hook_all(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, 0, 0),
+        ],
+        front: hook(EVENT_SYSTEM_FOREGROUND, 0, 0),
+        moved: watch_front(),
+    }));
+    ON.set(is_covered());
 }
 
 pub fn stop() {
-    if let Some(Hooks { front, moved }) = HOOKS.take() {
-        for hook in [front, moved].into_iter().filter(|hook| !hook.is_invalid()) {
+    if let Some(Hooks { changed: [move_end, minimized], front, moved }) = HOOKS.take() {
+        for hook in [move_end, minimized, front, moved].into_iter().filter(|hook| !hook.is_invalid()) {
             let _ = unsafe { UnhookWinEvent(hook) };
         }
     }
@@ -79,7 +95,7 @@ unsafe extern "system" fn happened(
             }
         });
         check_soon();
-    } else if window == unsafe { GetForegroundWindow() } {
+    } else if event != EVENT_OBJECT_LOCATIONCHANGE || window == unsafe { GetForegroundWindow() } {
         check_soon();
     }
 }
@@ -91,14 +107,16 @@ pub fn check_soon() {
     }
 }
 
-fn look() -> bool {
-    monitor::primary().is_some_and(|screen| monitor::is_covered(&screen.whole))
+fn is_covered() -> bool {
+    monitor::primary()
+        .is_some_and(|main| screen::is_covered(monitor::edges(&main.whole), &monitor::windows()))
 }
 
 /// Call when the timer is over. Returns whether something changed.
 pub fn check() -> bool {
     WAITING.set(false);
-    let on = look();
+    let on = is_covered();
+    dock::windows_moved();
     ON.replace(on) != on
 }
 

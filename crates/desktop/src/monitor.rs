@@ -2,18 +2,18 @@
 
 use cd_core::screen::{self, Edges, Seen};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
     MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MONITORINFOEXW, MonitorFromPoint,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+    EnumWindows, FindWindowW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
     GetWindowRect, IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY, WS_CAPTION, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
 };
-use windows::core::{BOOL, PCWSTR};
+use windows::core::{BOOL, PCWSTR, w};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
@@ -89,7 +89,8 @@ pub fn cloaked(window: HWND) -> bool {
 const PARTS_OF_WINDOWS: [&str; 4] =
     ["Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"];
 
-fn describe(window: HWND) -> Option<Seen> {
+/// `None` if nobody can see it, or if it is not really a window of its own.
+pub fn describe(window: HWND) -> Option<Seen> {
     unsafe {
         if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() {
             return None;
@@ -110,7 +111,12 @@ fn describe(window: HWND) -> Option<Seen> {
             return None;
         }
         let mut place = RECT::default();
-        GetWindowRect(window, &mut place).ok()?;
+        // Without the invisible borders that windows are resized with.
+        let size = size_of::<RECT>() as u32;
+        let frame = (&raw mut place).cast();
+        if DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, frame, size).is_err() {
+            GetWindowRect(window, &mut place).ok()?;
+        }
         Some(Seen {
             place: edges(&place),
             maximized: IsZoomed(window).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0,
@@ -119,15 +125,24 @@ fn describe(window: HWND) -> Option<Seen> {
     }
 }
 
-/// Whether a game or a film fills this screen.
-pub fn is_covered(whole: &RECT) -> bool {
+/// Every window that somebody could be looking at, from front to back.
+pub fn windows() -> Vec<Seen> {
     unsafe extern "system" fn each(window: HWND, list: LPARAM) -> BOOL {
         let list = unsafe { &mut *(list.0 as *mut Vec<Seen>) };
         list.extend(describe(window));
         true.into()
     }
     let mut seen: Vec<Seen> = Vec::new();
-    // Windows lists them from front to back.
     let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut seen as isize)) };
-    screen::is_covered(edges(whole), &seen)
+    seen
+}
+
+/// Where the Windows taskbar of the main screen is, if it is there.
+pub fn taskbar() -> Option<(HWND, Edges)> {
+    let mut place = RECT::default();
+    unsafe {
+        let window = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()).ok()?;
+        GetWindowRect(window, &mut place).ok()?;
+        IsWindowVisible(window).as_bool().then(|| (window, edges(&place)))
+    }
 }

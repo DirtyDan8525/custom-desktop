@@ -14,10 +14,7 @@ use cd_win::radios::{Radios, Switch};
 use cd_win::volume::{App, AppVolume};
 use windows::UI::Composition::{CompositionDrawingSurface, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-};
-use windows::core::{BOOL, Interface, Result};
+use windows::core::{Interface, Result};
 use windows_numerics::{Vector2, Vector3};
 
 use crate::apps::{self, Picture};
@@ -41,6 +38,7 @@ const PLAY: &str = "\u{E768}";
 const PAUSE: &str = "\u{E769}";
 const NOTE: &str = "\u{EC4F}";
 const SPEECH: &str = "\u{E8BD}";
+const GEAR: &str = "\u{E713}";
 
 /// Everything the notch can show.
 #[derive(Default)]
@@ -99,7 +97,7 @@ impl NotchView {
     pub fn new(window: HWND) -> Result<Self> {
         let studio = studio::get()?;
         let glass = Glass::new(studio.clone(), window, true)?;
-        glass.rim()?;
+        glass.rim(&[(0.0, 14), (0.55, 26), (1.0, 84)])?;
         glass.color(DARKER)?;
         Ok(Self {
             glass,
@@ -173,7 +171,7 @@ impl NotchView {
         if shape != self.shape {
             self.shape = shape;
             // Coming back after a game, it is simply there again.
-            let time = if self.kind == Kind::Hidden { Duration::ZERO } else { self.time(FLOW) };
+            let time = if self.kind == Kind::Hidden { Duration::ZERO } else { FLOW };
             self.glass.flow(width as f32, height as f32, shape.2, time)?;
         }
         self.kind = kind;
@@ -211,7 +209,7 @@ impl NotchView {
         let fade = self.kind != kind;
         if let Some(old) = self.content.take() {
             if fade {
-                studio.fade(&old.root.cast()?, 0.0, Duration::ZERO, self.time(Duration::from_millis(90)))?;
+                studio.fade(&old.root.cast()?, 0.0, Duration::ZERO, Duration::from_millis(90))?;
                 self.old.push(old.root);
             } else {
                 self.glass.inside.Children()?.Remove(&old.root)?;
@@ -220,19 +218,10 @@ impl NotchView {
         if fade {
             root.SetOpacity(0.0)?;
             let (wait, time) = (Duration::from_millis(70), Duration::from_millis(180));
-            studio.fade(&root.cast()?, 1.0, self.time(wait), self.time(time))?;
+            studio.fade(&root.cast()?, 1.0, wait, time)?;
         }
         self.content = Some(Content { root, surface, size, glow: None, bar: None });
         Ok(())
-    }
-
-    /// Nothing moves if animations are switched off in Windows.
-    fn time(&self, time: Duration) -> Duration {
-        let mut on = BOOL::from(true);
-        let place = Some((&raw mut on).cast());
-        let flags = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
-        let _ = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, place, flags) };
-        if on.as_bool() { time } else { Duration::ZERO }
     }
 
     /// Call when nothing moves any more.
@@ -339,6 +328,7 @@ impl NotchView {
                     radio(pen, open, (BLUETOOTH, "Bluetooth"), data.radios.bluetooth, None, place)?;
                 }
                 Part::VolumeIcon => pen.text(SPEAKER, Style::Icon(14), Side::Middle, place, light(0.9))?,
+                Part::Settings => pen.text(GEAR, Style::Icon(15), Side::Middle, place, light(0.72))?,
                 Part::AppVolume(index) => {
                     if let Some(app) = data.volumes.get(*index) {
                         self.volume(pen, app, &VolumeRow::new(place))?;

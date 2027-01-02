@@ -126,6 +126,7 @@ pub struct Glass {
     /// Goes on top of the glass and is cut off at its edges.
     pub inside: ContainerVisual,
     window: HWND,
+    hanging: bool,
     studio: Rc<Studio>,
     body: ContainerVisual,
     shape: CompositionRoundedRectangleGeometry,
@@ -142,8 +143,8 @@ impl Drop for Glass {
 }
 
 impl Glass {
-    /// `hanging` glass is attached to the top edge: only its bottom corners are round, and it
-    /// stays in the middle of the window.
+    /// Stays in the middle of the window, from left to right. `hanging` glass is attached to the top
+    /// edge, so only its bottom corners are round.
     pub fn new(studio: Rc<Studio>, window: HWND, hanging: bool) -> Result<Self> {
         let compositor = &studio.compositor;
         allow_blur(window, true);
@@ -155,10 +156,8 @@ impl Glass {
         target.SetRoot(&root)?;
 
         let body = compositor.CreateContainerVisual()?;
-        if hanging {
-            body.SetAnchorPoint(Vector2 { x: 0.5, y: 0.0 })?;
-            body.SetRelativeOffsetAdjustment(Vector3 { x: 0.5, y: 0.0, z: 0.0 })?;
-        }
+        body.SetAnchorPoint(Vector2 { x: 0.5, y: 0.0 })?;
+        body.SetRelativeOffsetAdjustment(Vector3 { x: 0.5, y: 0.0, z: 0.0 })?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         body.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
         root.Children()?.InsertAtTop(&body)?;
@@ -177,7 +176,7 @@ impl Glass {
         layers.InsertAtTop(&inside)?;
 
         decide();
-        Ok(Self { inside, body, shape, backdrop, tint, target, studio, window })
+        Ok(Self { inside, body, shape, backdrop, tint, target, studio, window, hanging })
     }
 
     /// Asks Windows for the blur from the start. On some computers it comes out black until this
@@ -210,31 +209,30 @@ impl Glass {
         })
     }
 
-    /// Cuts the glass to size right away.
-    pub fn resize(&self, width: f32, height: f32, radius: f32) -> Result<()> {
-        self.body.SetSize(Vector2 { x: width, y: height })?;
-        self.shape.SetSize(Vector2 { x: width, y: height })?;
-        self.shape.SetCornerRadius(Vector2 { x: radius, y: radius })
-    }
-
-    /// The same for hanging glass, but flowing into the new shape.
+    /// Flows into a new size.
     pub fn flow(&self, width: f32, height: f32, radius: f32, time: Duration) -> Result<()> {
         let studio = &self.studio;
         studio.glide(&self.body.cast()?, "Size", Vector2 { x: width, y: height }, time)?;
-        // The round top corners are above the screen edge.
-        let (shape, tall) = (self.shape.cast()?, height + radius);
-        studio.glide(&shape, "Offset", Vector2 { x: 0.0, y: -radius }, time)?;
-        studio.glide(&shape, "Size", Vector2 { x: width, y: tall }, time)?;
+        // The round top corners of hanging glass are above the screen edge.
+        let above = if self.hanging { radius } else { 0.0 };
+        let shape = self.shape.cast()?;
+        studio.glide(&shape, "Offset", Vector2 { x: 0.0, y: -above }, time)?;
+        studio.glide(&shape, "Size", Vector2 { x: width, y: height + above }, time)?;
         studio.glide(&shape, "CornerRadius", Vector2 { x: radius, y: radius }, time)
     }
 
-    /// Light caught by the edge, strongest at the bottom. Follows the shape by itself.
-    pub fn rim(&self) -> Result<()> {
+    /// Moves all of it up or down inside the window.
+    pub fn slide(&self, from: Option<f32>, to: f32, time: Duration) -> Result<()> {
+        self.studio.slide(&self.body.cast()?, "Offset.Y", from, to, time)
+    }
+
+    /// Light caught by the edge, from top to bottom. Follows the shape by itself.
+    pub fn rim(&self, lights: &[(f32, u8)]) -> Result<()> {
         let compositor = &self.studio.compositor;
         let light = compositor.CreateLinearGradientBrush()?;
         light.SetStartPoint(Vector2 { x: 0.5, y: 0.0 })?;
         light.SetEndPoint(Vector2 { x: 0.5, y: 1.0 })?;
-        for (place, strength) in [(0.0, 14), (0.55, 26), (1.0, 84)] {
+        for &(place, strength) in lights {
             let stop = compositor.CreateColorGradientStopWithOffsetAndColor(place, white(strength))?;
             light.ColorStops()?.Append(&stop)?;
         }
