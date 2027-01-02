@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, LoadCursorW, MA_NOACTIVATE, PBT_APMRESUMEAUTOMATIC, PostMessageW, RI_MOUSE_LEFT_BUTTON_DOWN,
     RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer, SetWindowPos, ShowWindow, WM_APP,
     WM_CAPTURECHANGED, WM_DPICHANGED, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_POWERBROADCAST, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
+    WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMECHANGE, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result, w};
@@ -405,7 +405,7 @@ impl Window {
             self.data.volumes = volumes;
         }
         if let Some(quiet) = news.quiet {
-            log::info!("do not disturb is {}", if quiet { "on, so nothing pops up" } else { "off" });
+            log::info!("do not disturb is {}", if quiet { "on, so no messages pop up" } else { "off" });
             self.notch.set_do_not_disturb(now, quiet);
         }
         self.update();
@@ -493,7 +493,7 @@ impl Window {
         }
     }
 
-    /// Returns whether the settings should open.
+    /// Returns whether the settings of Windows should open.
     fn mouse_up(&mut self) -> bool {
         let pressed = self.pressed.take();
         if self.dragging.is_some() {
@@ -609,9 +609,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         }
         WM_LBUTTONUP => {
             if with(Window::mouse_up) == Some(true) {
-                app::open_settings();
+                app::open_windows_settings();
             }
         }
+        WM_RBUTTONUP => app::show_menu(),
         WM_CAPTURECHANGED => {
             with(Window::stop_dragging);
         }
