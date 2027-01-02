@@ -8,6 +8,7 @@ pub mod clocks;
 pub mod dock;
 pub mod exit;
 pub mod fetch;
+pub mod lists;
 pub mod live;
 pub mod logfile;
 pub mod marker;

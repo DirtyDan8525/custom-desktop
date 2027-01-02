@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use cd_core::calendar::{self, Calendar, FeedAddress};
-use cd_core::fetch::{Fetch, FetchError};
+use cd_core::fetch::Fetch;
 use cd_core::live::Update;
-use cd_core::weather::{Place, Units};
+use cd_core::weather::Units;
 use cd_core::widget::secrets::Link;
 use cd_win::local_time;
 use cd_win::media::Playing;
@@ -21,14 +21,9 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
 
 pub enum News {
-    Weather,
-    /// What a search for a place found.
-    Places(Result<Vec<Place>, FetchError>),
     Live(Update),
     Media(Option<Playing>),
     Calendars(Vec<Calendar>),
-    /// The PC woke up, or the internet is back.
-    Woke,
 }
 
 /// Hands news to the window thread, from any thread.

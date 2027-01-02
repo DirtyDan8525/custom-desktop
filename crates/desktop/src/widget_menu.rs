@@ -2,8 +2,8 @@
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -19,6 +19,18 @@ pub enum Entry<T> {
 impl<T> Entry<T> {
     pub fn item(text: &str, choice: T) -> Self {
         Self::Item(text.into(), false, choice)
+    }
+
+    /// Makes the choices of one menu part of another.
+    pub fn map<U>(self, into: &impl Fn(T) -> U) -> Entry<U> {
+        match self {
+            Self::Item(text, ticked, choice) => Entry::Item(text, ticked, into(choice)),
+            Self::Words(text) => Entry::Words(text),
+            Self::Menu(text, entries) => {
+                Entry::Menu(text, entries.into_iter().map(|entry| entry.map(into)).collect())
+            }
+            Self::Line => Entry::Line,
+        }
     }
 }
 
@@ -49,10 +61,12 @@ fn fill<T>(menu: HMENU, entries: Vec<Entry<T>>, choices: &mut Vec<T>) {
     }
 }
 
-/// Waits until something is chosen. `owner` must be one of our windows, but not a widget, because
+/// Opens where the mouse is, and waits until something is chosen. `owner` must be one of our windows, but not a widget, because
 /// it comes to the front.
-pub fn show<T>(owner: HWND, at: POINT, entries: Vec<Entry<T>>) -> Option<T> {
+pub fn show<T>(owner: HWND, entries: Vec<Entry<T>>) -> Option<T> {
     unsafe {
+        let mut at = POINT::default();
+        let _ = GetCursorPos(&mut at);
         let menu = CreatePopupMenu().ok()?;
         let mut choices = Vec::new();
         fill(menu, entries, &mut choices);

@@ -32,6 +32,8 @@ mod notch_view;
 #[cfg(windows)]
 mod pen;
 #[cfg(windows)]
+mod personal;
+#[cfg(windows)]
 mod report;
 #[cfg(windows)]
 mod sample;

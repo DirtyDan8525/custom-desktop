@@ -4,6 +4,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
+use cd_core::notch_style::Item;
 use cd_core::{exit, logfile, paths::Paths, settings::Settings};
 use cd_win::{WINDOW_CLASS, autostart, instance::Instance, watch};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -22,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::tray::{self, Choice};
-use crate::{apps, dock, fullscreen, glass, notch, report, studio, widgets};
+use crate::{apps, dock, fullscreen, glass, notch, personal, report, sample, studio, widgets};
 
 /// Sent by the watcher thread when something in the settings folder changed.
 const SETTINGS_CHANGED: u32 = WM_APP + 2;
@@ -235,6 +236,8 @@ fn apply(settings: &Settings) {
         (false, false) => {}
     }
     if let Some(paths) = STATE.with_borrow(|state| state.as_ref().map(|state| state.paths.clone())) {
+        let weather = settings.notch.enabled && settings.notch.resting.contains(Item::Weather);
+        personal::apply(&paths, weather && !sample::is_on());
         widgets::apply(&settings.widgets, &paths);
     }
     // Development builds never register themselves to start with Windows.
@@ -343,10 +346,11 @@ pub fn open_settings() {
     }
 }
 
-pub fn open_windows_settings() {
-    let page = w!("ms-settings:");
-    let opened =
-        unsafe { ShellExecuteW(None, w!("open"), page, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+/// The settings of Windows start with `ms-settings:`.
+pub fn open_windows(page: &str) {
+    let page = HSTRING::from(page);
+    let none = PCWSTR::null();
+    let opened = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(page.as_ptr()), none, none, SW_SHOWNORMAL) };
     match opened.0 as isize {
         33.. => log::info!("Windows settings opened"),
         code => log::error!("could not open the Windows settings: {code}"),
@@ -377,6 +381,7 @@ fn choose(window: HWND, choice: Choice) {
             notch::rebuild();
             widgets::set_up_glass_again();
         }
+        Choice::Weather(choice) => personal::choose(choice),
         Choice::AddWidget(index) => widgets::add(index),
         Choice::Quit => {
             let _ = unsafe { DestroyWindow(window) };
@@ -394,6 +399,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             }
         }
         SETTINGS_CHANGED => reload_settings(),
+        personal::WEATHER => personal::weather_arrived(),
+        personal::WOKE => personal::woke(),
+        personal::FOUND => personal::places_found(),
         WM_TIMER => timer(wparam.0),
         WM_DISPLAYCHANGE => {
             dock::screens_changed();

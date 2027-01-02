@@ -4,7 +4,8 @@
 use std::cell::RefCell;
 use std::sync::Once;
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use cd_core::widget::placement::monitor_at;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_END_ELLIPSIS, DT_SINGLELINE,
@@ -16,12 +17,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONT
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_WANTRETURN, GetClientRect, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW, LoadCursorW, PostMessageW,
-    RegisterClassW, SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KEYDOWN, WM_SETFONT,
-    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    ES_WANTRETURN, GetClientRect, GetCursorPos, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW, LoadCursorW,
+    PostMessageW, RegisterClassW, SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow, WA_INACTIVE,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_SETFONT, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
+
+use crate::{studio, widget_screens};
 
 const CLASS: PCWSTR = w!("CustomDesktop.Editor");
 const SELECT: u32 = 0x00B1;
@@ -155,6 +158,37 @@ pub fn open(look: Look, text: &str, done: impl FnOnce(String) + 'static) -> Resu
         SendMessageW(field, SELECT, Some(WPARAM(start.len())), Some(LPARAM(start.len() as isize)));
     }
     Ok(())
+}
+
+/// Asks for one line of text, close to the mouse.
+pub fn ask(title: &str, done: impl FnOnce(String) + 'static) {
+    let mut mouse = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut mouse) };
+    let (x, y) = (mouse.x as f32, mouse.y as f32);
+    let monitors = widget_screens::all();
+    let Some(on) = monitor_at(&monitors, x, y) else { return };
+    let (area, scale) = (on.area, on.scale);
+    let (width, height) = (340.0 * scale, 78.0 * scale);
+    let left = (x - width / 2.0).clamp(area.x, (area.right() - width).max(area.x));
+    let top = (y - height / 2.0).clamp(area.y, (area.bottom() - height).max(area.y));
+    let [_, font] = studio::get().map(|studio| studio.fonts.families()).unwrap_or_default();
+    let look = Look {
+        place: RECT {
+            left: left as i32,
+            top: top as i32,
+            right: (left + width) as i32,
+            bottom: (top + height) as i32,
+        },
+        title: title.to_owned(),
+        font,
+        size: 15.0 * scale,
+        text: [245, 246, 248],
+        paper: [36, 38, 44],
+        lines: false,
+    };
+    if let Err(error) = open(look, "", done) {
+        log::error!("could not open a box to type in: {error}");
+    }
 }
 
 /// Closes the box if it is open.

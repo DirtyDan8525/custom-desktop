@@ -11,10 +11,9 @@ use std::time::Instant;
 use cd_core::calendar::{self, Calendar, Wall, to_wall};
 use cd_core::live::{Source, Update};
 use cd_core::paths::Paths;
-use cd_core::weather::{LocateError, Location, Place, State, Units, Weather};
+use cd_core::weather::Units;
 use cd_core::widget::contents::Contents;
 use cd_core::widget::placement::{self, Grip, Limits, Monitor, Placed, Position, arrange, monitor_at};
-use cd_core::widget::secrets::Secrets;
 use cd_core::widget::{
     Action, Background, Draw, Env, GAP, Hit, Picture, Rect, Rgba, SIZES, Scene, SettingKind, Size, Theme,
     Tint, Value, Wake, Widget, Widgets, builtin, load_all, sight, solve,
@@ -22,8 +21,8 @@ use cd_core::widget::{
 use cd_win::desktop_layer::{EXTRA_STYLE, OnDesktop, STYLE};
 use cd_win::http::Http;
 use cd_win::live::Live;
+use cd_win::local_time;
 use cd_win::media::{Button, Media, Playing};
-use cd_win::{local_time, location, secret, wake};
 use windows::UI::ViewManagement::{UIColorType, UISettings};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -42,7 +41,7 @@ use crate::widget_editor::{self as editor, Look as EditorLook};
 use crate::widget_menu::{self as menu, Entry};
 use crate::widget_pictures::Pictures;
 use crate::widget_view::WidgetView;
-use crate::{app, glass, monitor, studio, widget_screens};
+use crate::{app, glass, monitor, personal, studio, widget_screens};
 
 const CLASS: PCWSTR = w!("CustomDesktop.Widget");
 const HOST: PCWSTR = w!("CustomDesktop.WidgetHost");
@@ -55,6 +54,8 @@ const SNAP: f32 = 9.0;
 const EDGE: f32 = 9.0;
 /// Moving the mouse less than this is still a click.
 const CLICK: f32 = 4.0;
+/// What is asked for when somebody adds a calendar.
+const CALENDAR: &str = "Secret address in iCal format";
 
 struct Drag {
     /// Where the mouse was, and where the widget was.
@@ -98,10 +99,8 @@ struct Desk {
     hour24: bool,
     units: Units,
     contents: Contents,
-    secrets: Secrets,
     pictures: Pictures,
     mail: Mailbox,
-    weather: Option<Weather>,
     live: Option<Live>,
     /// The newest of each kind.
     measured: Vec<(Source, Update)>,
@@ -122,10 +121,7 @@ enum Choice {
     Snap,
     Remove,
     Do(Action),
-    Follow,
-    Units(Units),
-    /// A web page.
-    Open(&'static str),
+    Weather(personal::Choice),
     AddCalendar,
     ForgetCalendar(usize),
     RemoveDone,
@@ -200,6 +196,24 @@ pub fn windows_moved() {
     with(Desk::look_around);
 }
 
+/// The weather or the units changed.
+pub fn refresh_all() {
+    with(|desk| {
+        desk.units = personal::units();
+        desk.refresh(None);
+    });
+}
+
+/// The PC woke up, or the internet is back.
+pub fn woke() {
+    with(|desk| {
+        if let Some(feeds) = &desk.feeds {
+            feeds.set(personal::calendars());
+        }
+        desk.refresh(None);
+    });
+}
+
 /// The names for the menu of the tray icon.
 pub fn names(paths: &Paths) -> Vec<String> {
     if DESK.with_borrow(Option::is_none) {
@@ -244,15 +258,6 @@ fn local_wall() -> (Wall, f64) {
     let now = local_time::now();
     let offset = local_time::offset_at(now as i64);
     (to_wall(now as i64, |_| offset), now + f64::from(offset))
-}
-
-fn read_secrets(paths: &Paths) -> Secrets {
-    let Ok(locked) = std::fs::read(paths.secrets()) else { return Secrets::default() };
-    let open = secret::unlock(&locked).ok().and_then(|text| String::from_utf8(text).ok());
-    open.and_then(|text| Secrets::parse(&text)).unwrap_or_else(|| {
-        log::error!("the saved place and calendars cannot be read by this account");
-        Secrets::default()
-    })
 }
 
 fn needs(widget: &Widget, what: &str) -> bool {
@@ -313,10 +318,8 @@ impl Desk {
             hour24: false,
             units: Units::default(),
             contents: Contents::load(&paths.widget_contents()),
-            secrets: read_secrets(paths),
             pictures: Pictures::new(host, PICTURES),
             mail: Mailbox::new(host, NEWS),
-            weather: None,
             live: None,
             measured: Vec::new(),
             media: None,
@@ -339,7 +342,7 @@ impl Desk {
             (self.theme.display_font, self.theme.body_font) = (display, body);
         }
         self.hour24 = widget_data::hour24();
-        self.units = self.secrets.units.unwrap_or_else(widget_data::units);
+        self.units = personal::units();
     }
 
     fn set(&mut self, wanted: &Widgets) {
@@ -447,7 +450,7 @@ impl Desk {
         let content = self.contents.of(item.placed.id);
         let value = |need: &str| match need {
             "time" => Value::Time(local_wall().0),
-            "weather" => self.weather_values(),
+            "weather" => personal::weather_values(),
             "pictures" => content.picture_values(),
             "notes" => content.note_values(),
             "tasks" => content.task_values(),
@@ -465,19 +468,6 @@ impl Desk {
                 .map_or(Value::Nothing, |(_, update)| update.values(self.units)),
         };
         Value::map(item.widget.needs.iter().map(|need| (need.as_str(), value(need))))
-    }
-
-    fn weather_values(&self) -> Value {
-        let Some(weather) = &self.weather else { return Value::Nothing };
-        let status = match weather.state() {
-            State::Ready(_) => return weather.values(self.units),
-            // The widget then asks for a place by itself.
-            State::NotSet => return Value::Nothing,
-            State::Loading => "Getting the weather",
-            State::NoLocation(LocateError::Denied) => "Windows does not share the location",
-            State::NoLocation(LocateError::Unavailable) => "The location is not known",
-        };
-        Value::map([("status", status.into())])
     }
 
     fn media_values(&self) -> Value {
@@ -618,11 +608,7 @@ impl Desk {
 
     /// Measures only what somebody can see.
     fn start_sources(&mut self) {
-        if !self.needed("weather", false) {
-            self.weather = None;
-        } else if self.weather.is_none() {
-            self.start_weather();
-        }
+        personal::widgets_show_weather(self.needed("weather", false));
 
         let wanted: Vec<Source> =
             Source::ALL.into_iter().filter(|source| self.needed(source.name(), true)).collect();
@@ -644,7 +630,7 @@ impl Desk {
             }
         }
 
-        if !self.needed("calendar", false) || self.secrets.calendars.is_empty() {
+        if !self.needed("calendar", false) || personal::calendars().is_empty() {
             self.feeds = None;
         } else if self.feeds.is_none() {
             self.start_calendars();
@@ -656,51 +642,18 @@ impl Desk {
             Ok(http) => Arc::new(http),
             Err(error) => return log::error!("no calendars without the internet functions: {error}"),
         };
-        match Feeds::start(self.secrets.calendars.clone(), http, self.mail.clone()) {
-            Ok(feeds) => self.feeds = Some(feeds),
+        match Feeds::start(personal::calendars(), http, self.mail.clone()) {
+            Ok(feeds) => {
+                self.feeds = Some(feeds);
+                personal::notice_waking();
+            }
             Err(error) => log::error!("could not start reading calendars: {error}"),
         }
     }
 
-    fn start_weather(&mut self) {
-        static WATCH: Once = Once::new();
-        let http = match Http::new() {
-            Ok(http) => Arc::new(http),
-            Err(error) => return log::error!("no weather without the internet functions: {error}"),
-        };
-        let mail = self.mail.clone();
-        let changed = move || mail.put(News::Weather);
-        let place = self.secrets.place.clone();
-        match Weather::start(&self.paths, place, http, Box::new(location::Windows), changed) {
-            Ok(weather) => self.weather = Some(weather),
-            Err(error) => log::error!("could not start the weather: {error}"),
-        }
-        WATCH.call_once(|| {
-            let mail = self.mail.clone();
-            wake::watch(move || mail.put(News::Woke));
-        });
-    }
-
-    /// Returns places to choose from, if that is what arrived.
-    fn read_news(&mut self) -> Option<Vec<Place>> {
-        let mut found = None;
+    fn read_news(&mut self) {
         for news in self.mail.take() {
             match news {
-                News::Weather => self.refresh(Some("weather")),
-                News::Woke => {
-                    if let Some(weather) = &self.weather {
-                        weather.wake();
-                    }
-                    if let Some(feeds) = &self.feeds {
-                        feeds.set(self.secrets.calendars.clone());
-                    }
-                    self.refresh(None);
-                }
-                News::Places(Ok(places)) => found = Some(places),
-                News::Places(Err(_)) => {
-                    log::warn!("the search for a place failed");
-                    found = Some(Vec::new());
-                }
                 News::Live(update) => {
                     let source = update.source();
                     self.measured.retain(|(old, _)| *old != source);
@@ -718,7 +671,6 @@ impl Desk {
                 }
             }
         }
-        found
     }
 
     fn song_changed(&mut self, playing: Option<Playing>) {
@@ -892,32 +844,14 @@ impl Desk {
         self.forget_pictures();
     }
 
-    fn save_secrets(&mut self) {
-        let locked = secret::lock(self.secrets.to_text().as_bytes());
-        let saved = locked
-            .map_err(|error| std::io::Error::other(error.message()))
-            .and_then(|locked| std::fs::write(self.paths.secrets(), locked));
-        if let Err(error) = saved {
-            log::error!("could not save the place and the calendars: {error}");
-        }
-    }
-
-    fn set_place(&mut self, place: Location) {
-        self.secrets.place = place.clone();
-        self.save_secrets();
-        if let Some(weather) = &self.weather {
-            weather.set_location(place);
-        }
-        self.refresh(Some("weather"));
-    }
-
-    fn set_calendars(&mut self) {
-        self.save_secrets();
-        if let Some(feeds) = &self.feeds {
-            feeds.set(self.secrets.calendars.clone());
-        }
-        if self.secrets.calendars.is_empty() {
+    /// Reads them now, if a widget shows them.
+    fn calendars_changed(&mut self) {
+        let links = personal::calendars();
+        if links.is_empty() {
             self.calendars.clear();
+        }
+        if let Some(feeds) = &self.feeds {
+            feeds.set(links);
         }
         self.start_sources();
         self.refresh(Some("calendar"));
@@ -929,17 +863,7 @@ impl Desk {
         let content = self.contents.of(item.placed.id);
         let mut entries = Vec::new();
         if has("weather") {
-            let units = [("Fahrenheit", Units::Fahrenheit), ("Celsius", Units::Celsius)]
-                .map(|(name, unit)| Entry::Item(name.into(), unit == self.units, Choice::Units(unit)));
-            let follows = self.secrets.place == Location::FollowDevice;
-            entries.extend([
-                Entry::item("Choose a place...", Choice::Do(Action::Choose)),
-                Entry::Item("Follow this PC".into(), follows, Choice::Follow),
-                Entry::Menu("Temperature".into(), units.into()),
-            ]);
-            // The services ask for this next to their weather.
-            let credits = self.weather.as_ref().map(Weather::credits).unwrap_or_default();
-            entries.extend(credits.into_iter().map(|(words, link)| Entry::item(words, Choice::Open(link))));
+            entries.extend(personal::menu().into_iter().map(|entry| entry.map(&Choice::Weather)));
             entries.push(Entry::Line);
         }
         if has("pictures") {
@@ -958,7 +882,7 @@ impl Desk {
         }
         if has("calendar") {
             entries.push(Entry::item("Add a calendar...", Choice::AddCalendar));
-            let all = 0..self.secrets.calendars.len();
+            let all = 0..personal::calendars().len();
             let all =
                 all.map(|at| Entry::Item(format!("Calendar {}", at + 1), false, Choice::ForgetCalendar(at)));
             let all: Vec<_> = all.collect();
@@ -1083,31 +1007,15 @@ fn choose(id: u32, choice: Choice) {
             });
         }
         Choice::Do(action) => act(id, action, ""),
-        Choice::Follow => {
-            let mail = with(|desk| {
-                desk.set_place(Location::FollowDevice);
-                desk.mail.clone()
-            });
-            if let Some(mail) = mail {
-                report("ask for the location", location::ask(move |_| mail.put(News::Woke)));
-            }
-        }
-        Choice::Units(units) => {
-            with(|desk| {
-                (desk.secrets.units, desk.units) = (Some(units), units);
-                desk.save_secrets();
-                desk.refresh(None);
-            });
-        }
-        Choice::Open(link) => app::open_page(link),
-        Choice::AddCalendar => ask_calendar(id, "Secret address in iCal format"),
+        Choice::Weather(choice) => personal::choose(choice),
+        Choice::AddCalendar => ask_calendar(CALENDAR),
         Choice::ForgetCalendar(at) => {
-            with(|desk| {
-                if at < desk.secrets.calendars.len() {
-                    desk.secrets.calendars.remove(at);
+            personal::change_calendars(|secrets| {
+                if at < secrets.calendars.len() {
+                    secrets.calendars.remove(at);
                 }
-                desk.set_calendars();
             });
+            with(Desk::calendars_changed);
         }
         Choice::RemoveDone => {
             with(|desk| {
@@ -1140,7 +1048,7 @@ fn act(id: u32, action: Action, target: &str) {
                 desk.save_contents("pictures");
             });
         }
-        Action::Add => ask(id, "New task", move |text| {
+        Action::Add => editor::ask("New task", move |text| {
             with(|desk| {
                 desk.contents.change(id).add_task(&text);
                 desk.save_contents("tasks");
@@ -1153,9 +1061,9 @@ fn act(id: u32, action: Action, target: &str) {
             });
             let Some(Some(widget)) = widget else { return };
             if needs(&widget, "weather") {
-                ask_place(id);
+                personal::ask_place();
             } else if needs(&widget, "calendar") {
-                ask_calendar(id, "Secret address in iCal format");
+                ask_calendar(CALENDAR);
             } else if needs(&widget, "pictures") {
                 choose_pictures(id);
             }
@@ -1163,31 +1071,18 @@ fn act(id: u32, action: Action, target: &str) {
     }
 }
 
-fn ask_place(id: u32) {
-    ask(id, "Town or postcode for the weather", |text| {
-        with(|desk| {
-            let mail = desk.mail.clone();
-            if let Some(weather) = desk.weather.as_ref().filter(|_| !text.trim().is_empty()) {
-                weather.search(text.trim(), move |found| mail.put(News::Places(found)));
-            }
-        });
-    });
-}
-
-fn ask_calendar(id: u32, title: &str) {
-    ask(id, title, move |text| {
+fn ask_calendar(title: &str) {
+    editor::ask(title, move |text| {
         if text.trim().is_empty() {
             return;
         }
         let address = match calendar::FeedAddress::parse(&text) {
             Ok(address) => address,
             // Ask again, and say what was wrong.
-            Err(problem) => return ask_calendar(id, problem),
+            Err(problem) => return ask_calendar(problem),
         };
-        with(|desk| {
-            desk.secrets.add_calendar(address.reveal());
-            desk.set_calendars();
-        });
+        personal::change_calendars(|secrets| secrets.add_calendar(address.reveal()));
+        with(Desk::calendars_changed);
     });
 }
 
@@ -1204,31 +1099,6 @@ fn choose_pictures(id: u32) {
         desk.contents.change(id).pictures = chosen.into_iter().map(cd_core::private::Private).collect();
         desk.save_contents("pictures");
     });
-}
-
-/// Asks for one line of text, right at the widget.
-fn ask(id: u32, title: &str, done: impl FnOnce(String) + 'static) {
-    let look = with(|desk| {
-        let item = desk.items.iter().find(|item| item.placed.id == id)?;
-        let on = desk.monitors.iter().find(|monitor| monitor.key == item.at.monitor)?;
-        let (scale, (x, y)) = (item.at.scale, item.at.rect.center());
-        let (width, height) = (340.0 * scale, 78.0 * scale);
-        let left = (x - width / 2.0).clamp(on.area.x, (on.area.right() - width).max(on.area.x));
-        let top = (y - height / 2.0).clamp(on.area.y, (on.area.bottom() - height).max(on.area.y));
-        let [left, top, right, bottom] = edges(Rect::new(left, top, width, height));
-        Some(EditorLook {
-            place: RECT { left, top, right, bottom },
-            title: title.to_owned(),
-            font: desk.theme.body_font.clone(),
-            size: 15.0 * scale,
-            text: [245, 246, 248],
-            paper: [36, 38, 44],
-            lines: false,
-        })
-    });
-    if let Some(Some(look)) = look {
-        report("open a box to type in", editor::open(look, "", done));
-    }
 }
 
 fn write_note(id: u32) {
@@ -1273,31 +1143,13 @@ fn write_note(id: u32) {
     report("open a note", editor::open(look, &note, done));
 }
 
-fn mouse_point() -> POINT {
-    let (x, y) = mouse();
-    POINT { x: x as i32, y: y as i32 }
-}
-
-fn pick_place(places: Vec<Place>) {
-    let Some(host) = with(|desk| desk.host) else { return };
-    let entries = if places.is_empty() {
-        vec![Entry::Words("No such place found".into())]
-    } else {
-        places.into_iter().map(|place| Entry::Item(place.label(), false, place)).collect()
-    };
-    if let Some(place) = menu::show(host, mouse_point(), entries) {
-        log::info!("a place for the weather was chosen");
-        with(|desk| desk.set_place(Location::Place(place)));
-    }
-}
-
 fn right_click(window: HWND) {
     let found = with(|desk| {
         let index = desk.find(window)?;
         Some((desk.items[index].placed.id, desk.host, desk.menu(index)))
     });
     let Some(Some((id, host, entries))) = found else { return };
-    if let Some(choice) = menu::show(host, mouse_point(), entries) {
+    if let Some(choice) = menu::show(host, entries) {
         choose(id, choice);
     }
 }
@@ -1305,9 +1157,7 @@ fn right_click(window: HWND) {
 unsafe extern "system" fn host_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         NEWS => {
-            if let Some(Some(places)) = with(Desk::read_news) {
-                pick_place(places);
-            }
+            with(Desk::read_news);
         }
         PICTURES => {
             with(Desk::pictures_arrived);

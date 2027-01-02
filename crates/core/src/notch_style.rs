@@ -18,12 +18,27 @@ pub enum Item {
     Bluetooth,
     /// The volume of each app. While resting, only an icon.
     Volume,
+    /// The next three are only for resting. The weather right now, once a place is set.
+    Weather,
+    /// Moving bars and a tiny cover, only while music plays.
+    Music,
+    /// The battery of a laptop. Makes room for the music while that plays.
+    Battery,
 }
 
 impl Item {
     /// Everything that can be added, for a list to choose from.
-    pub const ALL: [Self; 6] =
-        [Self::Clock, Self::Date, Self::NowPlaying, Self::Wifi, Self::Bluetooth, Self::Volume];
+    pub const ALL: [Self; 9] = [
+        Self::Clock,
+        Self::Date,
+        Self::NowPlaying,
+        Self::Wifi,
+        Self::Bluetooth,
+        Self::Volume,
+        Self::Weather,
+        Self::Music,
+        Self::Battery,
+    ];
 }
 
 /// An ordered list where everything appears once.
@@ -122,7 +137,7 @@ impl Default for NotchStyle {
             corner_radius: 14,
             popup_seconds: 5,
             player_on_hover: true,
-            resting: Items::new([Item::Clock]),
+            resting: Items::new([Item::Weather, Item::Clock, Item::Music, Item::Battery]),
             expanded: Items::new([
                 Item::Date,
                 Item::Clock,
@@ -169,15 +184,16 @@ mod tests {
     }
 
     #[test]
-    fn only_a_clock_by_default() {
-        assert_eq!(parse("").resting, Items::new([Item::Clock]));
+    fn the_clock_has_company_by_default() {
+        let items = [Item::Weather, Item::Clock, Item::Music, Item::Battery];
+        assert_eq!(parse("").resting, Items::new(items));
         assert_eq!(parse("").rules(), Rules::default());
     }
 
     #[test]
     fn survives_a_round_trip() {
         let mut file = File::default();
-        file.notch.resting.add(Item::NowPlaying);
+        file.notch.resting = Items::new([Item::Clock, Item::NowPlaying]);
         file.notch.expanded = Items::default();
         let text = toml::to_string_pretty(&file).unwrap();
         assert!(text.contains("\"now-playing\""));
