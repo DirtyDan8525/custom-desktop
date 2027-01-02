@@ -17,7 +17,9 @@ use windows::Win32::Graphics::Imaging::{
     WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToUInt16};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::{HSTRING, Result, w};
 
@@ -77,8 +79,10 @@ impl Pictures {
         }
         let picture = before.and_then(|before| before.picture.clone());
         known.insert(name.to_owned(), Known { side, picture: picture.clone() });
-        let source =
-            self.bytes.get(name).map_or_else(|| Source::File(name.to_owned()), |bytes| Source::Bytes(bytes.clone()));
+        let source = self
+            .bytes
+            .get(name)
+            .map_or_else(|| Source::File(name.to_owned()), |bytes| Source::Bytes(bytes.clone()));
         self.read(name.to_owned(), source, side);
         picture
     }
@@ -197,10 +201,8 @@ fn decode(source: &Source, side: u32) -> Result<Picture> {
         )?;
         let upright = factory.CreateBitmapFlipRotator()?;
         // Turning asks for the pixels in a different order, which is slow without a copy.
-        let copy = factory.CreateBitmapFromSource(
-            &pixels,
-            windows::Win32::Graphics::Imaging::WICBitmapCacheOnLoad,
-        )?;
+        let copy = factory
+            .CreateBitmapFromSource(&pixels, windows::Win32::Graphics::Imaging::WICBitmapCacheOnLoad)?;
         upright.Initialize(&copy, turn(orientation(&frame)))?;
         upright.GetSize(&mut width, &mut height)?;
         let mut picture = Picture { width, height, pixels: vec![0; (width * height * 4) as usize] };

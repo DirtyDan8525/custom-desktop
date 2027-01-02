@@ -93,7 +93,9 @@ impl Feeds {
     pub fn start(links: Vec<Link>, fetch: Arc<dyn Fetch>, mail: Mailbox) -> std::io::Result<Self> {
         let (send, receive) = channel();
         let _ = send.send(links);
-        std::thread::Builder::new().name("calendars".into()).spawn(move || keep_reading(&receive, &*fetch, &mail))?;
+        std::thread::Builder::new()
+            .name("calendars".into())
+            .spawn(move || keep_reading(&receive, &*fetch, &mail))?;
         Ok(Self(send))
     }
 
@@ -141,7 +143,8 @@ fn keep_reading(orders: &Receiver<Vec<Link>>, fetch: &dyn Fetch, mail: &Mailbox)
             match calendar::read(&body[..], from, to, &local_time::offset_at) {
                 Ok(feed) => {
                     log::info!("calendar {} has {} events in the coming weeks", at + 1, feed.events.len());
-                    known[at] = Some(Calendar { name: feed.name, color: link.color.clone(), events: feed.events });
+                    known[at] =
+                        Some(Calendar { name: feed.name, color: link.color.clone(), events: feed.events });
                 }
                 Err(_) => log::warn!("calendar {} is not a calendar that can be read", at + 1),
             }

@@ -5,9 +5,7 @@ use std::cell::RefCell;
 use std::sync::Once;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
-};
+use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     CLEARTYPE_QUALITY, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DT_END_ELLIPSIS, DT_SINGLELINE,
     DT_VCENTER, DeleteObject, DrawTextW, FillRect, HBRUSH, HDC, HFONT, SelectObject, SetBkColor, SetBkMode,
@@ -208,7 +206,9 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         FINISH => close(wparam.0 != 0),
         WM_ACTIVATE if wparam.0 as u32 & 0xffff == WA_INACTIVE => {
             let note = EDITOR.try_with(|editor| {
-                editor.try_borrow().is_ok_and(|editor| editor.as_ref().is_some_and(|editor| editor.look.lines))
+                editor
+                    .try_borrow()
+                    .is_ok_and(|editor| editor.as_ref().is_some_and(|editor| editor.look.lines))
             });
             let keep = usize::from(note.unwrap_or(false));
             let _ = unsafe { PostMessageW(Some(window), FINISH, WPARAM(keep), LPARAM(0)) };

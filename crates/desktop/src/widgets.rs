@@ -285,7 +285,20 @@ impl Desk {
         });
         let host = unsafe {
             let name = w!("Custom Desktop widgets");
-            CreateWindowExW(WS_EX_TOOLWINDOW, HOST, name, WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                HOST,
+                name,
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                Some(module),
+                None,
+            )
         }?;
         let mut desk = Self {
             host,
@@ -924,7 +937,8 @@ impl Desk {
         if has("calendar") {
             entries.push(Entry::item("Add a calendar...", Choice::AddCalendar));
             let all = 0..self.secrets.calendars.len();
-            let all = all.map(|at| Entry::Item(format!("Calendar {}", at + 1), false, Choice::ForgetCalendar(at)));
+            let all =
+                all.map(|at| Entry::Item(format!("Calendar {}", at + 1), false, Choice::ForgetCalendar(at)));
             let all: Vec<_> = all.collect();
             if !all.is_empty() {
                 entries.push(Entry::Menu("Remove a calendar".into(), all));
@@ -941,8 +955,8 @@ impl Desk {
         if widget.looks.len() > 1 {
             let now = &widget.look(&placed.look).id;
             let looks = widget.looks.iter();
-            let looks =
-                looks.map(|look| Entry::Item(look.name.clone(), look.id == *now, Choice::Look(look.id.clone())));
+            let looks = looks
+                .map(|look| Entry::Item(look.name.clone(), look.id == *now, Choice::Look(look.id.clone())));
             entries.push(Entry::Menu("Look".into(), looks.collect()));
         }
         let size = item.at.rect.scaled(1.0 / item.at.scale).size();
@@ -971,8 +985,13 @@ impl Desk {
                     entries.push(Entry::Menu(setting.name.clone(), options.collect()));
                 }
                 SettingKind::Color { .. } => {
-                    let colors =
-                        [("Text", "text"), ("Accent", "accent"), ("Warm", "warm"), ("Cool", "cool"), ("Dark", "ink")];
+                    let colors = [
+                        ("Text", "text"),
+                        ("Accent", "accent"),
+                        ("Warm", "warm"),
+                        ("Cool", "cool"),
+                        ("Dark", "ink"),
+                    ];
                     let colors = colors.map(|(name, color)| line(name, color));
                     entries.push(Entry::Menu(setting.name.clone(), colors.into()));
                 }
@@ -1203,7 +1222,8 @@ fn write_note(id: u32) {
             None => ([245, 246, 248], [36, 38, 44]),
         };
         let at = item.at.rect;
-        let [left, top, right, bottom] = edges(Rect { x: at.x + hit.rect.x, y: at.y + hit.rect.y, ..hit.rect });
+        let [left, top, right, bottom] =
+            edges(Rect { x: at.x + hit.rect.x, y: at.y + hit.rect.y, ..hit.rect });
         let look = EditorLook {
             place: RECT { left, top, right, bottom },
             title: String::new(),

@@ -73,7 +73,8 @@ impl Measure for Fonts {
     fn measure(&self, text: &str, font: &Font, width: f32) -> TextSize {
         let measure = || -> Result<TextSize> {
             let layout = lay_out(self, text, font, width.min(WIDE), WIDE)?;
-            let wrap = if width.is_finite() { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP };
+            let wrap =
+                if width.is_finite() { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP };
             let mut size = DWRITE_TEXT_METRICS::default();
             unsafe {
                 layout.SetWordWrapping(wrap)?;
@@ -140,7 +141,7 @@ pub fn draw(pen: &Pen<'_>, fonts: &Fonts, commands: &[Command], find: FindPictur
     unsafe { context.GetTransform(&mut base) };
     for command in commands {
         let [m11, m12, m21, m22, m31, m32] = command.transform.0;
-        unsafe { context.SetTransform(&(Matrix3x2 { M11: m11, M12: m12, M21: m21, M22: m22, M31: m31, M32: m32 } * base)) };
+        unsafe { context.SetTransform(&(Matrix3x2 { m11, m12, m21, m22, m31, m32 } * base)) };
         canvas.command(command, find)?;
     }
     unsafe { context.SetTransform(&base) };
@@ -285,12 +286,24 @@ impl Canvas<'_> {
         Ok(())
     }
 
-    fn picture(&self, picture: &apps::Picture, rect: Rect, radius: f32, whole: bool, opacity: f32) -> Result<()> {
+    fn picture(
+        &self,
+        picture: &apps::Picture,
+        rect: Rect,
+        radius: f32,
+        whole: bool,
+        opacity: f32,
+    ) -> Result<()> {
         let (width, height) = (picture.width as f32, picture.height as f32);
         let (across, down) = (rect.width / width, rect.height / height);
         let stretch = if whole { across.min(down) } else { across.max(down) };
         let (x, y) = rect.center();
-        let place = Rect::new(x - width * stretch / 2.0, y - height * stretch / 2.0, width * stretch, height * stretch);
+        let place = Rect::new(
+            x - width * stretch / 2.0,
+            y - height * stretch / 2.0,
+            width * stretch,
+            height * stretch,
+        );
         let about = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,

@@ -15,14 +15,14 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, KillTimer,
     MSG, PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SPI_SETDESKWALLPAPER, SW_SHOWNORMAL, SetTimer, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    SPI_SETDESKWALLPAPER, SW_SHOWNORMAL, SetTimer, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::tray::{self, Choice};
-use crate::{apps, dock, fullscreen, glass, notch, report, studio};
+use crate::{apps, dock, fullscreen, glass, notch, report, studio, widgets};
 
 /// Sent by the watcher thread when something in the settings folder changed.
 const SETTINGS_CHANGED: u32 = WM_APP + 2;
@@ -158,9 +158,12 @@ fn message_loop(paths: Paths) -> windows::core::Result<()> {
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            // Makes letters out of keys, for the box to type in.
+            let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
         fullscreen::stop();
+        widgets::close();
         notch::close();
         dock::close();
     }
@@ -184,15 +187,21 @@ fn import_pins(mut settings: Settings, broken: bool, paths: &Paths) -> Settings 
 }
 
 fn save_pins(pins: Vec<String>) {
+    change_settings(|settings| settings.dock.pinned = pins);
+}
+
+/// Changes the settings file, and then everything that follows from it. Nothing of a widget, the
+/// dock or the notch may be borrowed during this.
+pub fn change_settings(change: impl FnOnce(&mut Settings)) {
     let saved = STATE.with_borrow(|state| {
         let state = state.as_ref()?;
         // Start from the file, not from memory, in case it was just edited by hand.
         let mut settings = Settings::load(&state.paths.settings()).ok()?;
-        settings.dock.pinned = pins;
+        change(&mut settings);
         settings.save(&state.paths.settings()).ok()
     });
     if saved.is_none() {
-        log::error!("could not save the pinned apps");
+        log::error!("could not save the settings");
     }
     reload_settings();
 }
@@ -224,6 +233,9 @@ fn apply(settings: &Settings) {
             }
         }
         (false, false) => {}
+    }
+    if let Some(paths) = STATE.with_borrow(|state| state.as_ref().map(|state| state.paths.clone())) {
+        widgets::apply(&settings.widgets, &paths);
     }
     // Development builds never register themselves to start with Windows.
     if cfg!(debug_assertions) {
@@ -266,6 +278,7 @@ fn reload_settings() {
 fn redraw_all() {
     dock::redraw();
     notch::redraw();
+    widgets::redraw();
 }
 
 fn timer(timer: usize) {
@@ -288,6 +301,7 @@ fn timer(timer: usize) {
             glass::read_wallpaper();
             dock::set_up_glass_again();
             notch::set_up_glass_again();
+            widgets::set_up_glass_again();
             redraw_all();
             fullscreen::check_soon();
             report::screens();
@@ -356,7 +370,9 @@ fn choose(window: HWND, choice: Choice) {
             glass::decide();
             dock::rebuild();
             notch::rebuild();
+            widgets::set_up_glass_again();
         }
+        Choice::AddWidget(index) => widgets::add(index),
         Choice::Quit => {
             let _ = unsafe { DestroyWindow(window) };
         }
@@ -366,7 +382,9 @@ fn choose(window: HWND, choice: Choice) {
 unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         tray::CLICKED if matches!(lparam.0 as u32, WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU) => {
-            if let Some(choice) = tray::menu(window) {
+            let paths = STATE.with_borrow(|state| state.as_ref().map(|state| state.paths.clone()));
+            let names = paths.map(|paths| widgets::names(&paths)).unwrap_or_default();
+            if let Some(choice) = tray::menu(window, &names) {
                 choose(window, choice);
             }
         }

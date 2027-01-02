@@ -37,6 +37,22 @@ mod report;
 mod studio;
 #[cfg(windows)]
 mod tray;
+#[cfg(windows)]
+mod widget_data;
+#[cfg(windows)]
+mod widget_editor;
+#[cfg(windows)]
+mod widget_menu;
+#[cfg(windows)]
+mod widget_pen;
+#[cfg(windows)]
+mod widget_pictures;
+#[cfg(windows)]
+mod widget_screens;
+#[cfg(windows)]
+mod widget_view;
+#[cfg(windows)]
+mod widgets;
 
 #[cfg(windows)]
 fn main() {

@@ -7,7 +7,8 @@ use std::time::Duration;
 use cd_core::widget::{Draw, Rect, Rgba, Scene, meter_bars};
 use windows::UI::Color;
 use windows::UI::Composition::{
-    CompositionDrawingSurface, CompositionRoundedRectangleGeometry, CompositionStretch, ShapeVisual, SpriteVisual,
+    CompositionDrawingSurface, CompositionRoundedRectangleGeometry, CompositionStretch, ShapeVisual,
+    SpriteVisual,
 };
 use windows::Win32::Foundation::HWND;
 use windows::core::{Interface, Result};

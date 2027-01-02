@@ -5,10 +5,10 @@ use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_SEPARATOR,
-    MF_STRING, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, IDI_APPLICATION, LoadIconW, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_APP,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 /// Sent to our window when the icon is clicked.
 pub const CLICKED: u32 = WM_APP + 1;
@@ -18,6 +18,8 @@ pub enum Choice {
     Settings,
     Logs,
     RefreshGlass,
+    /// The place in the list of widgets.
+    AddWidget(usize),
     Quit,
 }
 
@@ -48,7 +50,10 @@ pub fn remove(window: HWND) {
     let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &data(window)) };
 }
 
-pub fn menu(window: HWND) -> Option<Choice> {
+/// The ids of the widgets start here.
+const WIDGETS: usize = 100;
+
+pub fn menu(window: HWND, widgets: &[String]) -> Option<Choice> {
     let items = [
         (Choice::Settings, w!("Open settings")),
         (Choice::Logs, w!("Open log folder")),
@@ -58,6 +63,12 @@ pub fn menu(window: HWND) -> Option<Choice> {
         let menu = CreatePopupMenu().ok()?;
         for (index, (_, text)) in items.iter().enumerate() {
             let _ = AppendMenuW(menu, MF_STRING, index + 1, *text);
+        }
+        if let Ok(list) = CreatePopupMenu() {
+            for (index, name) in widgets.iter().enumerate() {
+                let _ = AppendMenuW(list, MF_STRING, WIDGETS + index, &HSTRING::from(name));
+            }
+            let _ = AppendMenuW(menu, MF_POPUP, list.0 as usize, w!("Add a widget"));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, items.len() + 1, w!("Quit"));
@@ -72,6 +83,7 @@ pub fn menu(window: HWND) -> Option<Choice> {
 
         match picked as usize {
             0 => None,
+            id if id >= WIDGETS => Some(Choice::AddWidget(id - WIDGETS)),
             id if id > items.len() => Some(Choice::Quit),
             id => Some(items[id - 1].0),
         }
