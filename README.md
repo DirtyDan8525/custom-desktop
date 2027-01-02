@@ -28,12 +28,17 @@ cargo build --workspace --release
 
 Settings and logs are in `%LOCALAPPDATA%\CustomDesktop-data`.
 
-The notch and the glass can be changed in `settings.toml`, and changes show right away:
+The notch, the Start menu and the glass can be changed in `settings.toml`, and changes show right away:
 
 ```toml
 [look]
 glass = "auto"        # or "blur", or "simple" for plain see-through glass
 font = "auto"         # the font of Windows, or the name of any installed font
+
+[start]
+button = true         # opens our Start menu, at the left end of the dock
+windows_key = false   # the Windows key opens it too
+show_pinned = true
 
 [notch]
 enabled = true
