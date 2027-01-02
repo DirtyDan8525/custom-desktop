@@ -231,6 +231,7 @@ Wait-Until "the button closes it too" { Menu-Closed }
 [Ui]::Key(0x5B)
 Wait-Until "the Windows key opens it" { Menu-Open }
 Start-Sleep 1
+if ([Ui]::GetForegroundWindow() -ne (Dock)) { throw "the Windows key did not bring the keyboard along" }
 [Ui]::Click(110, 200)
 Wait-Until "a click somewhere else closes it" { Menu-Closed }
 Start-Click
