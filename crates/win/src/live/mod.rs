@@ -1,7 +1,7 @@
 //! Measures the PC for widgets. Each source has its own sleeping thread, which only exists while
 //! a widget needs it.
 
-mod batteries;
+pub(crate) mod batteries;
 mod sound;
 mod system;
 

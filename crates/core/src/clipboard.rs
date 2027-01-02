@@ -126,6 +126,28 @@ impl History {
     }
 }
 
+impl Picture {
+    /// Takes the PNG out of memory that may be bigger than it, as Windows hands it over. `None`
+    /// when it is not a whole PNG.
+    pub fn new(bytes: &[u8]) -> Option<Self> {
+        let number = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || bytes.get(12..16)? != b"IHDR" {
+            return None;
+        }
+        let (width, height) = (number(16)?, number(20)?);
+        // Every part has its length, its name, that many bytes and a check sum.
+        let mut at = 8usize;
+        loop {
+            let last = bytes.get(at + 4..at + 8)? == b"IEND";
+            at = at.checked_add(12)?.checked_add(number(at)? as usize)?;
+            if last {
+                let png = bytes.get(..at)?.into();
+                return (width > 0 && height > 0).then_some(Self { width, height, png });
+            }
+        }
+    }
+}
+
 /// A picture the old way, for programs that cannot paste a PNG. `bgra` has the top row first.
 pub fn bitmap(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
     let stride = width as usize * 4;
@@ -206,6 +228,23 @@ mod tests {
         history.add(picture(5));
         let log = format!("{history:?}");
         assert!(!log.contains("hunter2") && log.contains("2x1 picture"), "{log}");
+    }
+
+    #[test]
+    fn finds_the_end_of_a_png() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (name, data) in [(b"IHDR", &[0, 0, 0, 7, 0, 0, 0, 9][..]), (b"IDAT", &[1, 2, 3]), (b"IEND", &[])]
+        {
+            png.extend((data.len() as u32).to_be_bytes());
+            png.extend(name);
+            png.extend(data);
+            png.extend([0; 4]);
+        }
+        let padded = [&png[..], &[0; 30]].concat();
+        let picture = Picture::new(&padded).unwrap();
+        assert_eq!((picture.width, picture.height, &picture.png[..]), (7, 9, &png[..]));
+        assert!((0..png.len()).all(|length| Picture::new(&png[..length]).is_none()));
+        assert!(Picture::new(b"GIF89a").is_none());
     }
 
     #[test]

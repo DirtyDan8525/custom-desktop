@@ -19,6 +19,7 @@ dependencies = [
  "cd-core",
  "log",
  "windows",
+ "windows-collections",
  "windows-numerics",
 ]
 
