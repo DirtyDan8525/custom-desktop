@@ -52,6 +52,9 @@ public static class Ui {
   public struct Rect { public int L, T, R, B; }
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+  public struct Point { public int X, Y; }
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr w, ref Point p);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr w, out Rect r);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
@@ -203,7 +206,7 @@ Start-Sleep 1
 Notch-Shot "notch-menu"
 [Windows.Forms.SendKeys]::SendWait("{DOWN}{ENTER}")
 Wait-Until "a right-click leads to our own settings" { Log-Has desktop "INFO  settings opened" }
-if ($borrowed) { Start-Sleep 1; Remove-Item $settings }
+if ($borrowed) { Start-Sleep 1; Remove-Item $settings } else { ./tests/settings.ps1 $settings $data }
 [Ui]::SetCursorPos(200, 400) | Out-Null
 Wait-Until "it closes when the mouse leaves" { (Notch-High) -eq $rest }
 $front = [Ui]::GetForegroundWindow()
