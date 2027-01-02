@@ -93,6 +93,7 @@ pub fn start_up() {
         let glass::Conditions { transparency, energy_saver, .. } = glass::conditions(&studio);
         let word = |on| if on { "on" } else { "off" };
         log::info!("transparency effects {}, energy saver {}", word(transparency), word(energy_saver));
+        log::info!("animation effects of Windows {}", word(studio::moves()));
     }
     screens();
 }
