@@ -47,7 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 use crate::apps::{self, Picture};
-use crate::start_view::{Icons, StartView, row_icon};
+use crate::start_view::{Icons, StartView};
 use crate::{dock, studio};
 
 /// The worker found apps or icons.

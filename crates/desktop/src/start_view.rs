@@ -152,7 +152,7 @@ impl Icons {
     }
 }
 
-pub fn row_icon(scale: f32) -> i32 {
+fn row_icon(scale: f32) -> i32 {
     (ROW_ICON * scale).round() as i32
 }
 
