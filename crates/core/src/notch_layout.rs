@@ -4,6 +4,7 @@
 //! Everything is measured from the top left corner of the notch, in units that are `Layout::zoom`
 //! pixels big at 100% scale. The notch itself belongs in the middle of the top edge of the screen.
 
+use crate::lists::Page;
 use crate::notch::{Popup, View};
 use crate::notch_style::{Item, NotchStyle};
 
@@ -26,6 +27,11 @@ const PLAYER_WIDTH: f32 = 340.0;
 const PANEL_WIDTH: f32 = 320.0;
 const POPUP_WIDTH: (f32, f32) = (200.0, 360.0);
 const MOST_APPS: usize = 5;
+/// One row of a list, and the most of a list that is visible at once.
+const ROW: f32 = 40.0;
+const LIST: f32 = 5.5 * ROW;
+const MORE: f32 = 28.0;
+const SWITCH: (f32, f32) = (38.0, 20.0);
 /// How big things are while open. This makes them match the dock: its icons are about as big as the
 /// buttons and the cover.
 const OPEN: f32 = 1.45;
@@ -51,6 +57,18 @@ pub struct Facts {
     pub has_bluetooth: bool,
     /// How many apps have a volume.
     pub apps: usize,
+    /// Whether there is something that plays sound.
+    pub has_speakers: bool,
+    pub list: ListFacts,
+}
+
+/// The same for the list that is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ListFacts {
+    pub rows: usize,
+    pub has_switch: bool,
+    /// How far down it was scrolled.
+    pub offset: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,10 +87,20 @@ pub enum Part {
     Wifi,
     Bluetooth,
     VolumeIcon,
+    /// The name of the speakers, above the volumes.
+    Speakers,
     /// Opens the settings of Windows.
     Settings,
     /// One app's volume, counted in the order `Volumes` gives them.
     AppVolume(usize),
+    Back,
+    ListTitle,
+    ListSwitch,
+    /// Says why a list is empty, in the place of its first row.
+    Hint,
+    Row(usize),
+    /// The page in the settings of Windows.
+    More,
     /// The app a message came from.
     PopupIcon,
     /// Who a message is from.
@@ -95,6 +123,23 @@ impl Rect {
 
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.width && y < self.y + self.height
+    }
+}
+
+/// A radio in the quick settings: the round part switches it, and the rest opens its list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub switch: Rect,
+    pub open: Rect,
+}
+
+impl Tile {
+    pub fn new(place: &Rect) -> Self {
+        let size = place.height;
+        Self {
+            switch: Rect { width: size, ..*place },
+            open: Rect { x: place.x + size, width: (place.width - size).max(0.0), ..*place },
+        }
     }
 }
 
@@ -146,17 +191,98 @@ pub struct Layout {
     /// For the two bottom corners.
     pub radius: f32,
     pub parts: Vec<(Part, Rect)>,
+    /// Everything between the title and the last line of a list.
+    pub list: Option<Scroller>,
+}
+
+/// A part of the notch that can be longer than there is room for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scroller {
+    /// What is visible of it.
+    pub area: Rect,
+    /// All of it.
+    pub height: f32,
+    pub offset: f32,
+    /// As if the top of the area was the top of the notch.
+    pub parts: Vec<(Part, Rect)>,
+}
+
+impl Scroller {
+    /// The furthest it can be scrolled.
+    pub fn end(&self) -> f32 {
+        (self.height - self.area.height).max(0.0)
+    }
+
+    /// Where to scroll so that all of this can be seen.
+    pub fn reveal(&self, place: &Rect) -> f32 {
+        let least = place.y + place.height - self.area.height;
+        self.offset.max(least).min(place.y).clamp(0.0, self.end())
+    }
+
+    /// The little bar on the right, or `None` if everything is visible.
+    pub fn thumb(&self) -> Option<Rect> {
+        const WIDTH: f32 = 3.0;
+        if self.end() <= 0.5 {
+            return None;
+        }
+        let height = (self.area.height * self.area.height / self.height).max(4.0 * WIDTH);
+        let y = self.area.y + (self.area.height - height) * self.offset / self.end();
+        Some(Rect::new(self.area.x + self.area.width + (EDGE - WIDTH) / 2.0, y, WIDTH, height))
+    }
+}
+
+/// What is under the mouse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub part: Part,
+    /// Counted from the top of the list if it is in there.
+    pub place: Rect,
+    pub in_list: bool,
 }
 
 impl Default for Layout {
     fn default() -> Self {
-        Self { zoom: 1.0, width: 0.0, height: 0.0, radius: 0.0, parts: Vec::new() }
+        Self { zoom: 1.0, width: 0.0, height: 0.0, radius: 0.0, parts: Vec::new(), list: None }
     }
 }
 
 impl Layout {
-    pub fn part_at(&self, x: f32, y: f32) -> Option<Part> {
-        self.parts.iter().find(|(_, place)| place.contains(x, y)).map(|(part, _)| *part)
+    pub fn at(&self, x: f32, y: f32) -> Option<Hit> {
+        if let Some(list) = &self.list
+            && list.area.contains(x, y)
+        {
+            let y = y - list.area.y + list.offset;
+            let found = list.parts.iter().find(|(_, place)| place.contains(x, y))?;
+            return Some(Hit { part: found.0, place: found.1, in_list: true });
+        }
+        let found = self.parts.iter().find(|(_, place)| place.contains(x, y))?;
+        Some(Hit { part: found.0, place: found.1, in_list: false })
+    }
+
+    pub fn find(&self, part: Part) -> Option<Hit> {
+        let found = |parts: &[(Part, Rect)]| parts.iter().find(|(known, _)| *known == part).copied();
+        if let Some((part, place)) = found(&self.parts) {
+            return Some(Hit { part, place, in_list: false });
+        }
+        let (part, place) = self.list.as_ref().and_then(|list| found(&list.parts))?;
+        Some(Hit { part, place, in_list: true })
+    }
+
+    /// The next thing for the arrow keys, in a list. Stops at both ends.
+    pub fn step(&self, from: Option<Part>, down: bool) -> Option<Part> {
+        let list = self.list.as_ref()?;
+        let stops: Vec<Part> = [Part::Back, Part::ListSwitch]
+            .into_iter()
+            .filter(|part| self.find(*part).is_some())
+            .chain(list.parts.iter().map(|(part, _)| *part).filter(|part| *part != Part::Hint))
+            .chain([Part::More])
+            .collect();
+        let Some(at) = from.and_then(|from| stops.iter().position(|stop| *stop == from)) else {
+            // The first row, and from below the last line.
+            return if down { list.parts.first().map(|(part, _)| *part) } else { Some(Part::More) };
+        };
+        let next = if down { (at + 1).min(stops.len() - 1) } else { at.saturating_sub(1) };
+        Some(stops[next])
     }
 
     fn sized(width: f32, height: f32, style: &NotchStyle) -> Self {
@@ -179,6 +305,7 @@ pub fn solve(view: &View<'_>, style: &NotchStyle, facts: &Facts) -> Layout {
         View::Popup(popup) => Some(pop_up(popup, style, open)),
         View::Player => Some(player(style, open)),
         View::Expanded => quick_settings(style, open),
+        View::List(page) => Some(list(*page, style, open)),
         View::Clock => None,
     };
     if let Some(layout) = layout {
@@ -283,6 +410,49 @@ fn song(layout: &mut Layout, y: f32, width: f32, facts: &Facts) {
     }
 }
 
+/// A title, rows that scroll, and a last line that leads to Windows.
+fn list(page: Page, style: &NotchStyle, facts: &Facts) -> Layout {
+    let width = PANEL_WIDTH.min(facts.screen.0);
+    let full = width - 2.0 * EDGE;
+    let apps = if page == Page::Sound { facts.apps } else { 0 };
+    let mut parts = Vec::new();
+    let mut height = 0.0;
+    for row in 0..facts.list.rows {
+        parts.push((Part::Row(row), Rect::new(EDGE, height, full, ROW)));
+        height += ROW;
+    }
+    if apps > 0 {
+        height += if facts.list.rows > 0 { GAP } else { 0.0 };
+        for app in 0..apps {
+            parts.push((Part::AppVolume(app), Rect::new(EDGE, height, full, VOLUME_ROW)));
+            height += VOLUME_ROW;
+        }
+    }
+    if parts.is_empty() {
+        parts.push((Part::Hint, Rect::new(EDGE, 0.0, full, ROW)));
+        height = ROW;
+    }
+    let top = EDGE + HEAD + GAP;
+    let others = top + GAP + MORE + GAP;
+    let visible = height.min(LIST).min((facts.screen.1 - others).max(0.0));
+
+    let mut layout = Layout::sized(width, others + visible, style);
+    layout.put(Part::Back, EDGE, EDGE, HEAD, HEAD);
+    let right = if facts.list.has_switch { SWITCH.0 + GAP } else { 0.0 };
+    let title = EDGE + HEAD + GAP;
+    layout.put(Part::ListTitle, title, EDGE, (width - EDGE - right - title).max(0.0), HEAD);
+    if facts.list.has_switch {
+        let (wide, tall) = SWITCH;
+        layout.put(Part::ListSwitch, width - EDGE - wide, EDGE + (HEAD - tall) / 2.0, wide, tall);
+    }
+    layout.put(Part::More, EDGE, top + visible + GAP, full, MORE);
+    let mut list =
+        Scroller { area: Rect::new(EDGE, top, full, visible), height, offset: facts.list.offset, parts };
+    list.offset = list.offset.clamp(0.0, list.end());
+    layout.list = Some(list);
+    layout
+}
+
 /// One block per item, top to bottom. Two small ones after each other share a row. What does not
 /// fit on the screen is left out.
 fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
@@ -299,7 +469,9 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
             Item::Wifi if facts.has_wifi => TOGGLE,
             Item::Bluetooth if facts.has_bluetooth => TOGGLE,
             Item::NowPlaying if facts.song_width.is_some() => COVER,
-            Item::Volume if facts.apps > 0 => facts.apps.min(MOST_APPS) as f32 * VOLUME_ROW,
+            Item::Volume if facts.apps > 0 || facts.has_speakers => {
+                (facts.apps.min(MOST_APPS) + usize::from(facts.has_speakers)) as f32 * VOLUME_ROW
+            }
             _ => continue,
         };
         let small = match item {
@@ -329,6 +501,11 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
             (Some(part), _) => layout.put(part, EDGE, y, full, height),
             (None, Item::NowPlaying) => song(&mut layout, y, width, facts),
             _ => {
+                let mut y = y;
+                if facts.has_speakers {
+                    layout.put(Part::Speakers, EDGE, y, full, VOLUME_ROW);
+                    y += VOLUME_ROW;
+                }
                 for app in 0..facts.apps.min(MOST_APPS) {
                     layout.put(Part::AppVolume(app), EDGE, y + app as f32 * VOLUME_ROW, full, VOLUME_ROW);
                 }
@@ -393,6 +570,8 @@ mod tests {
             has_wifi: true,
             has_bluetooth: true,
             apps: 3,
+            has_speakers: true,
+            list: ListFacts { rows: 3, has_switch: true, offset: 0.0 },
         }
     }
 
@@ -414,6 +593,15 @@ mod tests {
 
     /// Nothing may stick out of the notch or lie on top of something else.
     fn check(layout: &Layout) {
+        if let Some(list) = &layout.list {
+            let (area, rows) = (list.area, list.parts.clone());
+            check(&Layout { width: layout.width, height: list.height, parts: rows, ..Default::default() });
+            check(&Layout {
+                parts: [vec![(Part::Hint, area)], layout.parts.clone()].concat(),
+                list: None,
+                ..layout.clone()
+            });
+        }
         for (index, (part, a)) in layout.parts.iter().enumerate() {
             let inside = a.x >= 0.0
                 && a.y >= 0.0
@@ -544,8 +732,8 @@ mod tests {
     fn finds_what_was_clicked() {
         let layout = solve(&View::Player, &NotchStyle::default(), &facts());
         let next = layout.parts[6].1;
-        assert_eq!(layout.part_at(next.x + 1.0, next.y + 1.0), Some(Part::Next));
-        assert_eq!(layout.part_at(1.0, 1.0), None);
+        assert_eq!(layout.at(next.x + 1.0, next.y + 1.0).unwrap().part, Part::Next);
+        assert_eq!(layout.at(1.0, 1.0), None);
     }
 
     #[test]
@@ -558,6 +746,45 @@ mod tests {
         assert_eq!((row.grab(row.slider.x - 1.0), row.grab(row.icon.x)), (Some(0.0), None));
         assert_eq!(row.level(row.slider.x + row.slider.width / 2.0), 0.5);
         assert_eq!(row.level(9_000.0), 1.0);
+    }
+
+    #[test]
+    fn a_long_list_scrolls_and_keeps_its_first_and_last_line() {
+        let with = |rows, offset| Facts { list: ListFacts { rows, has_switch: true, offset }, ..facts() };
+        let solve =
+            |rows, offset| solve(&View::List(Page::Wifi), &NotchStyle::default(), &with(rows, offset));
+        let (short, long) = (solve(2, 0.0), solve(30, 99_999.0));
+        check(&short);
+        check(&long);
+        assert!(short.height < long.height && solve(31, 0.0).height == long.height);
+        assert!(short.list.as_ref().unwrap().thumb().is_none());
+        let list = long.list.as_ref().unwrap();
+        assert_eq!(list.offset, list.end());
+        let thumb = list.thumb().unwrap();
+        assert!((thumb.y + thumb.height - list.area.y - list.area.height).abs() < 0.01);
+        let hit = long.at(50.0, list.area.y + list.area.height - 1.0).unwrap();
+        assert_eq!((hit.part, hit.in_list), (Part::Row(29), true));
+        let first = long.find(Part::Row(0)).unwrap().place;
+        assert_eq!(list.reveal(&first), 0.0);
+        assert_eq!(list.reveal(&long.find(Part::Row(29)).unwrap().place), list.offset);
+        // What is scrolled away cannot be clicked.
+        assert_eq!(long.at(50.0, long.height - 15.0).unwrap().part, Part::More);
+    }
+
+    #[test]
+    fn the_arrow_keys_reach_everything_in_a_list() {
+        let layout = solve(&View::List(Page::Wifi), &NotchStyle::default(), &facts());
+        assert_eq!(layout.step(None, true), Some(Part::Row(0)));
+        let mut at = Some(Part::Back);
+        let mut seen = vec![Part::Back];
+        while let Some(next) = layout.step(at, true).filter(|next| Some(*next) != at) {
+            seen.push(next);
+            at = Some(next);
+        }
+        let all = [Part::Back, Part::ListSwitch, Part::Row(0), Part::Row(1), Part::Row(2), Part::More];
+        assert_eq!(seen, all);
+        assert_eq!(layout.step(Some(Part::Back), false), Some(Part::Back));
+        assert_eq!(solve(&View::Expanded, &NotchStyle::default(), &facts()).step(None, true), None);
     }
 
     #[test]
@@ -585,7 +812,8 @@ mod tests {
                     {
                         let style = NotchStyle { height, ..with(&items, &items) };
                         let facts = Facts { screen, apps: 40, ..facts() };
-                        for view in [View::Clock, View::Popup(&popup), View::Player, View::Expanded] {
+                        let list = View::List(Page::Sound);
+                        for view in [View::Clock, View::Popup(&popup), View::Player, View::Expanded, list] {
                             let layout = solve(&view, &style, &facts);
                             check(&layout);
                             let fits = |size: f32, room: f32| size * layout.zoom <= room + 0.01;
