@@ -1,6 +1,8 @@
 //! The lists inside the open notch: Bluetooth devices, Wi-Fi networks and speakers. This decides
 //! what each row says and what a click on it does. No drawing and no Windows in here.
 
+use std::time::{Duration, Instant};
+
 use crate::private::Private;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,6 +72,52 @@ pub struct Attempt<T> {
     /// Connecting, or else disconnecting.
     pub on: bool,
     pub failed: bool,
+}
+
+/// Keeps track of one attempt. Windows does not always say how it ended, so it has limited time.
+#[derive(Debug)]
+pub struct Trying<T> {
+    attempt: Option<Attempt<T>>,
+    until: Option<Instant>,
+}
+
+impl<T> Default for Trying<T> {
+    fn default() -> Self {
+        Self { attempt: None, until: None }
+    }
+}
+
+impl<T> Trying<T> {
+    pub fn begin(&mut self, now: Instant, what: T, on: bool, patience: Duration) {
+        self.attempt = Some(Attempt { what, on, failed: false });
+        self.until = Some(now + patience);
+    }
+
+    pub fn attempt(&self) -> Option<&Attempt<T>> {
+        self.attempt.as_ref()
+    }
+
+    /// When to call `check` if nothing happens before.
+    pub fn until(&self) -> Option<Instant> {
+        self.until
+    }
+
+    pub fn fail(&mut self) {
+        if let Some(attempt) = self.attempt.as_mut().filter(|_| self.until.is_some()) {
+            attempt.failed = true;
+            self.until = None;
+        }
+    }
+
+    /// Compares it with how things are now.
+    pub fn check(&mut self, now: Instant, is_on: impl Fn(&T) -> bool) {
+        let Some(attempt) = &self.attempt else { return };
+        if is_on(&attempt.what) == attempt.on {
+            *self = Self::default();
+        } else if self.until.is_some_and(|until| until <= now) {
+            self.fail();
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -393,6 +441,24 @@ mod tests {
         attempt.failed = true;
         assert_eq!(row(&attempt).note, "Did not answer. Is it on?");
         assert_eq!(row(&attempt).action, Action::Bluetooth { device: 2, connect: true });
+    }
+
+    #[test]
+    fn an_attempt_ends_well_or_runs_out_of_time() {
+        let now = Instant::now();
+        let second = Duration::from_secs(1);
+        let mut trying = Trying::default();
+        trying.begin(now, 7, true, 10 * second);
+        trying.check(now + second, |_| false);
+        assert!(!trying.attempt().unwrap().failed);
+        trying.check(now + 11 * second, |_| false);
+        assert!(trying.attempt().unwrap().failed && trying.until().is_none());
+        // It connected after all.
+        trying.check(now + 12 * second, |_| true);
+        assert!(trying.attempt().is_none());
+        trying.begin(now, 7, false, second);
+        trying.fail();
+        assert!(trying.attempt().unwrap().failed);
     }
 
     #[test]

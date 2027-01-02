@@ -2,6 +2,7 @@
 #![cfg(windows)]
 
 pub mod autostart;
+pub mod bluetooth;
 pub mod desktop_layer;
 pub mod http;
 pub mod installed;
@@ -11,11 +12,13 @@ pub mod location;
 pub mod media;
 pub mod quiet;
 pub mod radios;
+pub mod speakers;
 pub mod start_key;
 pub mod taskbar;
 pub mod volume;
 pub mod wake;
 pub mod watch;
+pub mod wifi;
 mod worker;
 
 /// The hidden window's class name, which is how `--quit` finds the running app.
