@@ -17,6 +17,7 @@ pub mod notch_style;
 pub mod paths;
 pub mod picture;
 pub mod previews;
+pub mod players;
 pub mod private;
 pub mod progress;
 pub mod restart;

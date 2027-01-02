@@ -17,6 +17,8 @@ pub struct Rules {
     pub longest: Duration,
     /// A song has to stay this long before it is shown, so quick skips only show the last one.
     pub song_settle: Duration,
+    /// A song that plays again after a longer pause than this is shown again.
+    pub long_pause: Duration,
     /// The cursor has to rest this long before the notch opens. Passing through does nothing.
     pub hover_open: Duration,
     /// How long the cursor may leave an open notch before it closes.
@@ -38,6 +40,7 @@ impl Default for Rules {
             song_for: Duration::from_secs(3),
             longest: Duration::from_secs(12),
             song_settle: Duration::from_millis(400),
+            long_pause: Duration::from_secs(5),
             hover_open: Duration::from_millis(350),
             leave_close: Duration::from_millis(400),
             leave_popup: Duration::from_secs(1),
@@ -115,6 +118,9 @@ pub struct Notch {
     known: Option<Option<Song>>,
     /// Whether music plays right now, whatever song it is.
     playing: bool,
+    /// Whether anything has played since the start that he has been told about.
+    heard: bool,
+    silent_since: Option<Instant>,
     settling: Option<(Song, Instant)>,
     hovered: bool,
     open_at: Option<Instant>,
@@ -132,6 +138,8 @@ impl Notch {
             waiting: VecDeque::new(),
             known: None,
             playing: false,
+            heard: false,
+            silent_since: None,
             settling: None,
             hovered: false,
             open_at: None,
@@ -181,8 +189,9 @@ impl Notch {
         self.change(now, |notch| notch.add_message(now, message))
     }
 
-    /// Call for every media change, also for pausing and for nothing playing. Only a song that is
-    /// new to him and really playing is shown. The first call only says what was already on.
+    /// Call for every media change, also for pausing and for nothing playing. Shows a song that is
+    /// new to him and really playing, and one he starts again after a longer pause. The first call
+    /// only says what was already on.
     pub fn now_playing(&mut self, now: Instant, song: Option<Song>, playing: bool) -> bool {
         self.change(now, |notch| notch.add_song(now, song, playing))
     }
@@ -264,15 +273,15 @@ impl Notch {
         })
     }
 
-    /// No pop-ups. The clock and the quick settings keep working.
+    /// No messages. Songs still show, because he starts those himself.
     pub fn set_do_not_disturb(&mut self, now: Instant, on: bool) -> bool {
         self.change(now, |notch| {
             if notch.do_not_disturb == on {
                 return;
             }
             notch.do_not_disturb = on;
-            notch.hush();
-            if matches!(notch.now, Now::Popup { .. }) {
+            notch.waiting.clear();
+            if matches!(notch.now, Now::Popup { popup: Popup::Message { .. }, .. }) {
                 notch.show(Now::Clock);
             }
         })
@@ -318,7 +327,7 @@ impl Notch {
     }
 
     fn add_message(&mut self, now: Instant, new: Message) {
-        if self.quiet() {
+        if self.fullscreen || self.do_not_disturb {
             return;
         }
         if let Now::Popup { popup: Popup::Message { message, count }, since, until } = &mut self.now
@@ -351,18 +360,29 @@ impl Notch {
         }
         let Some(known) = &self.known else {
             self.known = Some(song);
+            self.heard = self.playing;
             return;
         };
         let Some(song) = song.filter(|_| playing) else {
-            self.settling = None;
+            // Stopped before it was shown, so it is still news the next time.
+            if self.settling.take().is_some() {
+                self.heard = false;
+            }
+            self.silent_since.get_or_insert(now);
             return;
         };
-        if known.as_ref() == Some(&song) {
-            self.settling = None;
-        } else if self.quiet() {
+        if self.settling.as_ref().is_some_and(|(next, _)| *next == song) {
+            return;
+        }
+        let silence = self.silent_since.take().map(|since| now.saturating_duration_since(since));
+        let again = !self.heard || silence.is_some_and(|silence| silence >= self.rules.long_pause);
+        self.heard = true;
+        if self.fullscreen {
             self.known = Some(Some(song));
-        } else if self.settling.as_ref().is_none_or(|(next, _)| *next != song) {
+        } else if again || known.as_ref() != Some(&song) {
             self.settling = Some((song, now + self.rules.song_settle));
+        } else {
+            self.settling = None;
         }
     }
 
@@ -383,10 +403,6 @@ impl Notch {
     fn show(&mut self, now: Now) {
         self.now = now;
         self.version += 1;
-    }
-
-    fn quiet(&self) -> bool {
-        self.fullscreen || self.do_not_disturb
     }
 
     /// Forgets everything that was still going to be shown, so nothing bursts out later.
@@ -619,8 +635,11 @@ mod tests {
     }
 
     #[test]
-    fn pausing_and_playing_the_same_song_shows_nothing() {
+    fn a_short_pause_shows_nothing() {
         let mut desk = Desk::new();
+        desk.plays("first");
+        desk.wait(400);
+        desk.wait(10_000);
         desk.pauses("first");
         assert!(!desk.wait(1_000));
         desk.plays("first");
@@ -628,6 +647,49 @@ mod tests {
         desk.notch.now_playing(desk.now, None, false);
         desk.plays("first");
         assert!(!desk.wait(1_000));
+    }
+
+    #[test]
+    fn playing_again_after_a_long_pause_shows_the_song() {
+        let mut desk = Desk::new();
+        desk.plays("first");
+        desk.wait(10_000);
+        desk.pauses("first");
+        desk.wait(3_000);
+        // Players often say the same thing twice.
+        desk.pauses("first");
+        desk.wait(2_000);
+        desk.plays("first");
+        desk.wait(200);
+        desk.plays("first");
+        assert!(desk.wait(200));
+        assert_eq!(desk.sees(), "song first");
+        desk.wait(3_000);
+        desk.plays("first");
+        assert!(!desk.wait(10_000));
+    }
+
+    #[test]
+    fn the_first_play_since_the_start_shows_the_song() {
+        let mut desk = Desk::new();
+        desk.wait(1_000);
+        desk.plays("first");
+        // Stopped before it was shown.
+        desk.wait(200);
+        desk.pauses("first");
+        assert!(!desk.wait(1_000));
+        desk.plays("first");
+        desk.wait(400);
+        assert_eq!(desk.sees(), "song first");
+    }
+
+    #[test]
+    fn what_already_played_at_the_start_is_not_news() {
+        let mut notch = Notch::new(Rules::default());
+        let now = Instant::now();
+        notch.now_playing(now, Some(song("a")), true);
+        notch.now_playing(now, Some(song("a")), true);
+        assert_eq!((notch.next_wake(), notch.view()), (None, View::Clock));
     }
 
     #[test]
@@ -883,14 +945,16 @@ mod tests {
     }
 
     #[test]
-    fn do_not_disturb_only_stops_popups() {
+    fn do_not_disturb_only_stops_messages() {
         let mut desk = Desk::new();
         desk.message("ann", "hi");
         assert!(desk.notch.set_do_not_disturb(desk.now, true));
         assert_eq!(desk.sees(), "clock");
         desk.message("bob", "hi");
-        desk.plays("second");
         assert!(!desk.wait(1_000));
+        desk.plays("second");
+        desk.wait(400);
+        assert_eq!(desk.sees(), "song second");
         desk.notch.clicked(desk.now);
         assert_eq!(desk.sees(), "expanded");
         desk.notch.dismiss(desk.now);

@@ -1,10 +1,14 @@
-//! Pretends to be a music player for 60 seconds, without any sound. For `tests/smoke.ps1`.
+//! Pretends to be a music player for 60 seconds, without any sound. Its first argument is the name of
+//! the song. For `tests/smoke.ps1` and `tests/players.rs`.
 
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
     use std::time::Duration;
+    use windows::Foundation::TypedEventHandler;
     use windows::Media::{
         MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
+        SystemMediaTransportControlsButton as Button,
+        SystemMediaTransportControlsButtonPressedEventArgs as Pressed,
         SystemMediaTransportControlsTimelineProperties,
     };
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -12,8 +16,9 @@ fn main() -> windows::core::Result<()> {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DispatchMessageW, GetMessageW, MSG, SetTimer, WINDOW_EX_STYLE, WM_TIMER, WS_POPUP,
     };
-    use windows::core::{HSTRING, factory, w};
+    use windows::core::{HSTRING, Ref, factory, w};
 
+    let title = std::env::args().nth(1).unwrap_or("A Test Song".into());
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let (class, name) = (w!("STATIC"), w!("Test player"));
@@ -25,9 +30,18 @@ fn main() -> windows::core::Result<()> {
         controls.SetIsPlayEnabled(true)?;
         controls.SetIsPauseEnabled(true)?;
         controls.SetIsNextEnabled(true)?;
+        let own = controls.clone();
+        controls.ButtonPressed(&TypedEventHandler::new(move |_, pressed: Ref<Pressed>| {
+            match pressed.ok()?.Button()? {
+                Button::Play => own.SetPlaybackStatus(MediaPlaybackStatus::Playing),
+                Button::Pause => own.SetPlaybackStatus(MediaPlaybackStatus::Paused),
+                _ => Ok(()),
+            }
+        }))?;
+
         let about = controls.DisplayUpdater()?;
         about.SetType(MediaPlaybackType::Music)?;
-        about.MusicProperties()?.SetTitle(&HSTRING::from("A Test Song"))?;
+        about.MusicProperties()?.SetTitle(&HSTRING::from(title))?;
         about.MusicProperties()?.SetArtist(&HSTRING::from("Nobody in Particular"))?;
         about.Update()?;
         controls.SetPlaybackStatus(MediaPlaybackStatus::Playing)?;
