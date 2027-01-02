@@ -127,7 +127,7 @@ impl NotchView {
         let width = |text: &str, style| self.studio.fonts.width(text, style);
         Facts {
             screen,
-            clock_width: width(&data.clock, Style::Strong),
+            clock_width: width(&data.clock, Style::Clock),
             date_width: width(&data.date, Style::Normal),
             song_width: data.playing.as_ref().map(|playing| width(&playing.song.title.0, Style::Normal)),
             has_progress: data.playing.as_ref().is_some_and(|playing| playing.progress.is_some()),
@@ -297,7 +297,7 @@ impl NotchView {
                 true => Side::Left,
             };
             match part {
-                Part::Clock => pen.text(&data.clock, Style::Strong, side, place, light(0.96))?,
+                Part::Clock => pen.text(&data.clock, Style::Clock, side, place, light(0.96))?,
                 Part::Date => pen.text(&data.date, Style::Normal, side, place, light(0.78))?,
                 Part::Cover => cover(pen, data.cover.as_deref(), place)?,
                 Part::SongTitle | Part::SongArtist => {

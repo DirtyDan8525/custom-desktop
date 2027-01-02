@@ -85,6 +85,17 @@ function Notch-Shot([string]$Name) {
         Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
     } catch { Write-Host "no screenshot: $_" }
 }
+# What moves, as a few pictures below each other.
+function Frames([string]$Name, $Place) {
+    try {
+        $w = $Place.R - $Place.L + 80; $h = $Place.B - $Place.T + 20; $count = 8
+        $image = New-Object Drawing.Bitmap $w, ($h * $count); $g = [Drawing.Graphics]::FromImage($image)
+        $times = foreach ($i in 0..($count - 1)) { $g.CopyFromScreen($Place.L - 40, $Place.T - 20, 0, $h * $i, (New-Object Drawing.Size $w, $h)); [Environment]::TickCount; Start-Sleep -Milliseconds 40 }
+        $m = New-Object IO.MemoryStream; $image.Save($m, [Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "$Name after $(($times | ForEach-Object { $_ - $times[0] }) -join ', ') ms"
+        Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
+    } catch { Write-Host "no frames: $_" }
+}
 function Screenshot([string]$Name) {
     $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -100,6 +111,7 @@ $before = Dock-Rect
 $form = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',"Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Dock test window'; `$f.StartPosition = 'Manual'; `$f.Location = '80,80'; [Windows.Forms.Application]::Run(`$f)"
 function Test-Window { [Ui]::FindWindowW([NullString]::Value, "Dock test window") }
 Wait-Until "a test window opens" { (Test-Window) -ne [IntPtr]::Zero }
+Frames "frames-enter" $before
 Wait-Until "the dock grows for it" { $r = Dock-Rect; [Ui]::IsWindowVisible((Dock)) -and ($r.R - $r.L) -gt ($before.R - $before.L) }
 Start-Sleep 1
 $r = Dock-Rect
@@ -123,11 +135,13 @@ if (-not (Dock-Out)) { throw "the dock hides although nothing is in its way" }
 $free = [Ui]::FreeBottom()
 Write-Host "screen $($wide)x$tall, free down to $free"
 [Ui]::ShowWindow((Test-Window), 3) | Out-Null
+Frames "frames-away" $r
 Wait-Until "the dock slides away for a maximized window" { -not (Dock-Out) }
 Start-Sleep 1
 if (Dock-Out) { throw "the dock did not stay away" }
 Screenshot "dock-away"
 [Ui]::SetCursorPos(300, $tall - 1) | Out-Null
+Frames "frames-back" $r
 Wait-Until "touching the edge brings it back" { Dock-Out }
 [Ui]::SetCursorPos($middle, $r.T + 30) | Out-Null
 Start-Sleep 2
@@ -145,6 +159,7 @@ Write-Host "notch is $rest high"
 Notch-Shot "notch-rest"
 $front = [Ui]::GetForegroundWindow()
 [Ui]::SetCursorPos($middle, 10) | Out-Null
+Frames "frames-notch" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 90 }
 Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
 Start-Sleep 1
 Notch-Shot "notch-open"
@@ -172,8 +187,11 @@ Start-Sleep 1
 Notch-Shot "notch-forced-blur"
 Set-Content "$data/settings.toml" "[notch]`nenabled = false"
 Wait-Until "the notch goes away when it is off" { (Notch) -eq [IntPtr]::Zero }
-Set-Content "$data/settings.toml" "[notch]`nwidth = 260`nheight = 40"
+Set-Content "$data/settings.toml" "[look]`nfont = 'Georgia'`n[notch]`nwidth = 260`nheight = 40"
 Wait-Until "it comes back in another size" { $r = Notch-Rect; ($r.R - $r.L) -ge 260 -and ($r.B - $r.T) -ge 40 }
+Wait-Until "another font can be chosen" { Log-Has desktop "font: Georgia" }
+Start-Sleep 1
+Notch-Shot "notch-font"
 Set-Content "$data/settings.toml" ""
 
 # A player that only says what is on. Nothing makes a sound.

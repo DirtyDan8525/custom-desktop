@@ -14,24 +14,27 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1DeviceContext, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TRIMMING,
-    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory,
-    IDWriteFontCollection, IDWriteTextFormat,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout,
+    IDWriteTypography,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::{BOOL, HSTRING, Result, w};
-use windows_numerics::Matrix3x2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::apps::Picture;
 
 /// Every kind of text there is, so that everything matches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Style {
-    /// The clock and titles.
+    /// Titles.
     Strong,
+    /// Like `Strong`, with digits that are all equally wide, so that nothing shifts as time goes on.
+    Clock,
     Normal,
     /// Second lines and numbers.
     Small,
@@ -48,42 +51,75 @@ pub enum Side {
 
 pub struct Fonts {
     factory: IDWriteFactory,
-    text: HSTRING,
+    /// For normal and for small text. The newest Windows font has a version drawn for each.
+    text: RefCell<[HSTRING; 2]>,
     icons: HSTRING,
+    even_digits: IDWriteTypography,
     formats: RefCell<HashMap<(Style, Side), IDWriteTextFormat>>,
 }
 
 impl Fonts {
-    pub fn new() -> Result<Self> {
+    /// `family` is a font name or `"auto"`.
+    pub fn new(family: &str) -> Result<Self> {
         let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }?;
-        let mut installed: Option<IDWriteFontCollection> = None;
-        unsafe { factory.GetSystemFontCollection(&mut installed, false) }?;
-        let exists = |name: &str| {
-            let (mut place, mut exists) = (0, BOOL::default());
-            let name = HSTRING::from(name);
-            let looked = installed
-                .as_ref()
-                .map(|fonts| unsafe { fonts.FindFamilyName(&name, &mut place, &mut exists) }.is_ok());
-            looked == Some(true) && exists.as_bool()
-        };
-        // The first one came with Windows 11, the other is also on Windows 10.
-        let pick = |new: &str, old: &str| HSTRING::from(if exists(new) { new } else { old });
-        Ok(Self {
-            text: pick("Segoe UI Variable Text", "Segoe UI"),
-            icons: pick("Segoe Fluent Icons", "Segoe MDL2 Assets"),
+        let even_digits = unsafe { factory.CreateTypography() }?;
+        let feature = DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 };
+        unsafe { even_digits.AddFontFeature(feature) }?;
+        let mut fonts = Self {
+            text: RefCell::default(),
+            icons: HSTRING::new(),
+            even_digits,
             formats: RefCell::default(),
             factory,
-        })
+        };
+        fonts.icons = fonts.pick("Segoe Fluent Icons", "Segoe MDL2 Assets");
+        fonts.choose(family);
+        Ok(fonts)
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        let (mut place, mut exists) = (0, BOOL::default());
+        let mut installed: Option<IDWriteFontCollection> = None;
+        let looked = unsafe {
+            self.factory.GetSystemFontCollection(&mut installed, false).is_ok()
+                && installed.is_some_and(|fonts| {
+                    fonts.FindFamilyName(&HSTRING::from(name), &mut place, &mut exists).is_ok()
+                })
+        };
+        looked && exists.as_bool()
+    }
+
+    /// The new one came with Windows 11, the old one is also on Windows 10.
+    fn pick(&self, new: &str, old: &str) -> HSTRING {
+        HSTRING::from(if self.exists(new) { new } else { old })
+    }
+
+    /// Everything has to be drawn again after this.
+    pub fn choose(&self, family: &str) {
+        let family = family.trim();
+        let own = !["", "auto", "segoe ui variable"].contains(&family.to_lowercase().as_str());
+        let found = own && self.exists(family);
+        if own && !found {
+            log::warn!("the font in the settings is not installed, using the one of Windows");
+        }
+        self.text.replace(if found {
+            [family.into(), family.into()]
+        } else {
+            ["Segoe UI Variable Text", "Segoe UI Variable Small"].map(|new| self.pick(new, "Segoe UI"))
+        });
+        self.formats.borrow_mut().clear();
+        log::info!("font: {}", self.text.borrow()[0]);
     }
 
     fn format(&self, style: Style, side: Side) -> Result<IDWriteTextFormat> {
         if let Some(known) = self.formats.borrow().get(&(style, side)) {
             return Ok(known.clone());
         }
+        let [text, small] = &*self.text.borrow();
         let (font, weight, size) = match style {
-            Style::Strong => (&self.text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0),
-            Style::Normal => (&self.text, DWRITE_FONT_WEIGHT_NORMAL, 12.5),
-            Style::Small => (&self.text, DWRITE_FONT_WEIGHT_NORMAL, 11.5),
+            Style::Strong | Style::Clock => (text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0),
+            Style::Normal => (text, DWRITE_FONT_WEIGHT_NORMAL, 12.5),
+            Style::Small => (small, DWRITE_FONT_WEIGHT_NORMAL, 11.5),
             Style::Icon(size) => (&self.icons, DWRITE_FONT_WEIGHT_NORMAL, size.into()),
         };
         let format = unsafe {
@@ -113,15 +149,29 @@ impl Fonts {
         Ok(format)
     }
 
+    fn lay_out(
+        &self,
+        text: &str,
+        style: Style,
+        side: Side,
+        (width, height): (f32, f32),
+    ) -> Result<IDWriteTextLayout> {
+        let text: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            let layout = self.factory.CreateTextLayout(&text, &self.format(style, side)?, width, height)?;
+            if style == Style::Clock {
+                let all = DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 };
+                layout.SetTypography(&self.even_digits, all)?;
+            }
+            Ok(layout)
+        }
+    }
+
     /// How wide a text is, rounded up so that it always fits.
     pub fn width(&self, text: &str, style: Style) -> f32 {
         let measure = || -> Result<f32> {
-            let text: Vec<u16> = text.encode_utf16().collect();
             let mut size = DWRITE_TEXT_METRICS::default();
-            unsafe {
-                let format = self.format(style, Side::Left)?;
-                self.factory.CreateTextLayout(&text, &format, 10_000.0, 100.0)?.GetMetrics(&mut size)?;
-            }
+            unsafe { self.lay_out(text, style, Side::Left, (10_000.0, 100.0))?.GetMetrics(&mut size) }?;
             Ok(size.widthIncludingTrailingWhitespace.ceil() + 1.0)
         };
         measure().unwrap_or(0.0)
@@ -161,17 +211,12 @@ impl<'a> Pen<'a> {
 
     /// One line, in the middle from top to bottom. What does not fit ends in dots.
     pub fn text(&self, text: &str, style: Style, side: Side, rect: &Rect, color: D2D1_COLOR_F) -> Result<()> {
-        let text: Vec<u16> = text.encode_utf16().collect();
+        let size = (rect.width.max(0.0), rect.height.max(0.0));
+        let layout = self.fonts.lay_out(text, style, side, size)?;
+        let place = Vector2 { x: rect.x, y: rect.y };
         unsafe {
             self.brush.SetColor(&color);
-            self.context.DrawText(
-                &text,
-                &self.fonts.format(style, side)?,
-                &area(rect),
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            self.context.DrawTextLayout(place, &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
         Ok(())
     }

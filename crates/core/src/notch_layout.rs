@@ -306,7 +306,7 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
         // Everything was taken out, so there is nothing to open.
         return resting(style, facts);
     }
-    if add_gear(&mut layout.parts, width, bottom + EDGE, facts.screen.1) {
+    if add_gear(&mut layout.parts, width, bottom + EDGE, facts) {
         bottom += GEAR + GAP;
     }
     Layout { parts: layout.parts, ..Layout::sized(width, bottom + EDGE, style) }
@@ -314,16 +314,24 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
 
 /// Goes in the top right corner, next to the clock or the date. If neither is up there, everything
 /// else moves down. Returns whether it did.
-fn add_gear(parts: &mut Vec<(Part, Rect)>, width: f32, height: f32, screen: f32) -> bool {
+fn add_gear(parts: &mut Vec<(Part, Rect)>, width: f32, height: f32, facts: &Facts) -> bool {
     let gear = Rect::new(width - EDGE - GEAR, EDGE, GEAR, GEAR);
     let room = gear.x - GAP - EDGE;
     let first = parts.iter().filter(|(_, place)| place.y == EDGE).count();
     let text = matches!(parts[0].0, Part::Clock | Part::Date);
-    let down = !text && height + GEAR + GAP <= screen;
+    let down = !text && height + GEAR + GAP <= facts.screen.1;
     if text {
         let each = (room - GAP * (first - 1) as f32) / first as f32;
         for (index, (_, place)) in parts[..first].iter_mut().enumerate() {
             (place.x, place.width) = (EDGE + index as f32 * (each + GAP), each);
+        }
+        // The date is long, and the clock can do with less than half.
+        let clock = parts[..first].iter().position(|(part, _)| *part == Part::Clock);
+        if let (Some(clock), 2) = (clock, first) {
+            let spare = (each - facts.clock_width).max(0.0);
+            parts[clock].1.width -= spare;
+            parts[1 - clock].1.width += spare;
+            parts[1].1.x += if clock == 0 { -spare } else { spare };
         }
     } else if down {
         parts.iter_mut().for_each(|(_, place)| place.y += GEAR + GAP);
