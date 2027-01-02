@@ -26,6 +26,9 @@ public static class Desk {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(int a, int b, string s, int f);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(int a, int b, out Rect r, int f);
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, int m, IntPtr a, IntPtr b);
+  // The test machine shows this by itself, at any moment.
+  public static void CloseDialogs() { foreach (var w in All("#32770", "")) if (IsWindowVisible(w)) PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
   public static void Wallpaper(string path) { SystemParametersInfoW(20, 0, path, 3); }
   public static Rect Free() { Rect r; SystemParametersInfoW(48, 0, out r, 0); return r; }
   public static Rect Place(IntPtr w) { Rect r; GetWindowRect(w, out r); return r; }
@@ -161,6 +164,7 @@ function Idle([string]$What) {
     Write-Host ("idle: {0}: {1:n1} MB private, {2:n0} ms CPU in 20 s" -f $What, ($p.PrivateMemorySize64 / 1MB), ($p.TotalProcessorTime.TotalMilliseconds - $cpu))
 }
 Idle "without widgets"
+[Desk]::CloseDialogs()
 Set-Content "$data/settings.toml" "version = 1`n$first"
 Wait-Until "seven widgets appear" { [Desk]::All("CustomDesktop.Widget", "").Count -eq 7 }
 Start-Sleep 3
@@ -186,6 +190,7 @@ Start-Sleep 2
 Shot "widgets-first"
 
 # Moving, catching and resizing.
+[Desk]::CloseDialogs(); Start-Sleep 1
 $clock = Widget "Clock" 0
 $all = [Desk]::All("CustomDesktop.Widget", "Clock")
 foreach ($w in $all) { $r = [Desk]::Place($w); if (($r.R - $r.L) -gt 300) { $clock = $w } }
@@ -224,6 +229,7 @@ Idle "seven widgets"
 Set-Content "$data/settings.toml" "version = 1`n$second"
 Wait-Until "the other widgets appear" { [Desk]::All("CustomDesktop.Widget", "").Count -eq 10 }
 Start-Sleep 5
+[Desk]::CloseDialogs(); Start-Sleep 1
 Shot "widgets-second"
 Idle "ten others, with readings"
 $plain = $second -replace "home = 'test'", "home = 'test'`nbackground = 'none'"
