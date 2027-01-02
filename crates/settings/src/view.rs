@@ -168,6 +168,7 @@ impl View {
             notch: notch.enabled,
             notch_width: notch.width as f32,
             notch_height: notch.height as f32,
+            notch_zoom: cd_core::notch_layout::resting_zoom(notch),
             notch_radius: notch.corner_radius as f32,
             notch_glass: glass(preview::NOTCH_DARKER),
             notch_items: ModelRc::new(names.collect::<VecModel<_>>()),

@@ -42,7 +42,8 @@ show_pinned = true
 
 [notch]
 enabled = true
-width = 140
+scale = 100           # how big everything in the notch is, in percent
+width = 200
 height = 32
 corner_radius = 14
 popup_seconds = 5

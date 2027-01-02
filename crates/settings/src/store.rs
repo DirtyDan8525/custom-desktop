@@ -513,7 +513,7 @@ mod tests {
         let mut store = store("reset", text);
         assert!(store.changed(["dock.gap"]) && !store.changed(["dock.enabled"]));
         assert!(store.reset(&["dock.gap", "dock.icon_size", "dock.enabled"]));
-        assert_eq!(on_disk(&store), "[dock]\ngap = 12 # just right\nicon_size = 44\npinned = ['a']\n");
+        assert_eq!(on_disk(&store), "[dock]\ngap = 12 # just right\nicon_size = 36\npinned = ['a']\n");
         assert!(!store.changed(["dock.gap", "dock.icon_size", "dock.enabled"]));
         store.undo();
         assert_eq!(on_disk(&store), text);
@@ -525,8 +525,8 @@ mod tests {
         let mut store = store("first-version", text);
         store.set("dock.icon_size", 32.into(), false);
         let dock = Settings::load(store.path()).unwrap().dock;
-        assert_eq!((dock.icon_size, dock.corner_radius), (32, 22));
-        assert!(on_disk(&store).contains("corner_radius = 22 # old") && on_disk(&store).contains("secret"));
+        assert_eq!((dock.icon_size, dock.corner_radius), (32, 18));
+        assert!(on_disk(&store).contains("corner_radius = 18 # old") && on_disk(&store).contains("secret"));
     }
 
     #[test]

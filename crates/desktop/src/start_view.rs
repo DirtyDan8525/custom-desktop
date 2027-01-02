@@ -541,7 +541,7 @@ fn draw_results(pen: &Pen<'_>, panel: &Panel, unit: impl Fn(Place) -> Rect) -> R
         let what = if *kind == Kind::Setting { "Settings" } else { "App" };
         pen.text(
             name,
-            Style::Normal,
+            Style::Found,
             Side::Left,
             &Rect::new(x + left, y, width - left - 90.0, height),
             light(1.0),

@@ -77,6 +77,12 @@ pub const PAGES: &[Page] = &[
         groups: &[
             &[row("notch.enabled", "Show the notch", "", Toggle)],
             &[
+                row(
+                    "notch.scale",
+                    "Size of text and icons",
+                    "At rest, only as big as the height allows",
+                    Number { low: 50, high: 200, unit: "%" },
+                ),
                 row("notch.width", "Width", "Grows by itself when the contents need more", px(60, 800)),
                 row("notch.height", "Height", "", px(20, 64)),
                 row("notch.corner_radius", "Corner radius", "", px(0, 40)),

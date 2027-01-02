@@ -1,8 +1,8 @@
 //! How big the notch is and where everything in it goes, for every state. The drawing side asks
 //! for a layout when something changes, draws it, and animates from the old one to the new one.
 //!
-//! Everything is in pixels at 100% scale, measured from the top left corner of the notch. The
-//! notch itself belongs in the middle of the top edge of the screen.
+//! Everything is measured from the top left corner of the notch, in units that are `Layout::zoom`
+//! pixels big at 100% scale. The notch itself belongs in the middle of the top edge of the screen.
 
 use crate::notch::{Popup, View};
 use crate::notch_style::{Item, NotchStyle};
@@ -12,24 +12,32 @@ const GAP: f32 = 8.0;
 /// Resting icons, and the covers and toggles that go with them.
 const ICON: f32 = 16.0;
 const BUTTON: f32 = 28.0;
-const COVER: f32 = 48.0;
+const COVER: f32 = 44.0;
 const LINE: f32 = 18.0;
 const BAR: f32 = 4.0;
 const TOGGLE: f32 = 40.0;
 /// The row with the clock and the date in the quick settings.
 const HEAD: f32 = 28.0;
 const GEAR: f32 = 28.0;
-const VOLUME_ROW: f32 = 28.0;
+const VOLUME_ROW: f32 = 30.0;
 /// A long title is cut off instead of making the notch huge.
 const LONGEST_RESTING_TITLE: f32 = 160.0;
 const PLAYER_WIDTH: f32 = 340.0;
 const PANEL_WIDTH: f32 = 320.0;
 const POPUP_WIDTH: (f32, f32) = (200.0, 360.0);
 const MOST_APPS: usize = 5;
+/// How big things are while open. This makes them match the dock: its icons are about as big as the
+/// buttons and the cover.
+const OPEN: f32 = 1.45;
+/// The same while resting, as far as the height allows.
+const RESTING: f32 = 1.3;
+/// Everything still fits next to each other when there is this much room.
+const NARROWEST: f32 = 240.0;
 
-/// What the layout depends on. Text widths are measured by the drawing side, at 100% scale.
+/// What the layout depends on. Text widths are measured by the drawing side, without any zoom.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Facts {
+    /// In pixels at 100% scale.
     pub screen: (f32, f32),
     pub clock_width: f32,
     pub date_width: f32,
@@ -102,7 +110,7 @@ pub struct VolumeRow {
 
 impl VolumeRow {
     pub fn new(row: &Rect) -> Self {
-        const PICTURE: f32 = 18.0;
+        const PICTURE: f32 = 22.0;
         const NUMBER: f32 = 30.0;
         let middle = |height: f32| row.y + (row.height - height) / 2.0;
         let name = row.x + PICTURE + GAP;
@@ -128,14 +136,22 @@ impl VolumeRow {
     }
 }
 
-/// All zero and empty while the notch is hidden.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// Zero and empty while the notch is hidden.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
+    /// How many pixels one unit is at 100% scale.
+    pub zoom: f32,
     pub width: f32,
     pub height: f32,
     /// For the two bottom corners.
     pub radius: f32,
     pub parts: Vec<(Part, Rect)>,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self { zoom: 1.0, width: 0.0, height: 0.0, radius: 0.0, parts: Vec::new() }
+    }
 }
 
 impl Layout {
@@ -145,7 +161,7 @@ impl Layout {
 
     fn sized(width: f32, height: f32, style: &NotchStyle) -> Self {
         let radius = (style.corner_radius as f32).min(height).min(width / 2.0);
-        Self { width, height, radius, parts: Vec::new() }
+        Self { width, height, radius, ..Self::default() }
     }
 
     fn put(&mut self, part: Part, x: f32, y: f32, width: f32, height: f32) {
@@ -154,18 +170,36 @@ impl Layout {
 }
 
 pub fn solve(view: &View<'_>, style: &NotchStyle, facts: &Facts) -> Layout {
-    match view {
-        View::Hidden => Layout::default(),
-        View::Clock => resting(style, facts),
-        View::Popup(popup) => pop_up(popup, style, facts),
-        View::Player => player(style, facts),
-        View::Expanded => quick_settings(style, facts),
+    let wanted = style.scale as f32 / 100.0;
+    let (width, height) = facts.screen;
+    let zoom = (OPEN * wanted).min(width / NARROWEST);
+    let open = &Facts { screen: (width / zoom, height / zoom), ..*facts };
+    let layout = match view {
+        View::Hidden => return Layout::default(),
+        View::Popup(popup) => Some(pop_up(popup, style, open)),
+        View::Player => Some(player(style, open)),
+        View::Expanded => quick_settings(style, open),
+        View::Clock => None,
+    };
+    if let Some(layout) = layout {
+        return Layout { zoom, ..layout };
     }
+    let zoom = resting_zoom(style);
+    let small = Facts { screen: (width / zoom, height / zoom), ..*facts };
+    let pixels = |size: u32| size as f32 / zoom;
+    let layout = resting(style, (pixels(style.width), pixels(style.height)), &small);
+    // The corners are a fixed size here, like the height.
+    let radius = pixels(style.corner_radius).min(layout.height).min(layout.width / 2.0);
+    Layout { zoom, radius, ..layout }
+}
+
+/// How many pixels one unit is at 100% scale while the notch rests.
+pub fn resting_zoom(style: &NotchStyle) -> f32 {
+    (RESTING * style.scale as f32 / 100.0).min(style.height as f32 / (LINE + 2.0))
 }
 
 /// Everything in one row, centered. What does not fit on the screen is left out.
-fn resting(style: &NotchStyle, facts: &Facts) -> Layout {
-    let height = style.height as f32;
+fn resting(style: &NotchStyle, (least, height): (f32, f32), facts: &Facts) -> Layout {
     let room = facts.screen.0 - 2.0 * EDGE;
     let mut row: Vec<(Part, f32)> = Vec::new();
     let mut used = 0.0;
@@ -192,7 +226,7 @@ fn resting(style: &NotchStyle, facts: &Facts) -> Layout {
         }
     }
     let content = (used - GAP).max(0.0);
-    let width = (style.width as f32).max(content + 2.0 * EDGE).min(facts.screen.0);
+    let width = least.max(content + 2.0 * EDGE).min(facts.screen.0);
 
     let mut layout = Layout::sized(width, height, style);
     let mut x = (width - content) / 2.0;
@@ -251,7 +285,7 @@ fn song(layout: &mut Layout, y: f32, width: f32, facts: &Facts) {
 
 /// One block per item, top to bottom. Two small ones after each other share a row. What does not
 /// fit on the screen is left out.
-fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
+fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
     let width = PANEL_WIDTH.min(facts.screen.0);
     let full = width - 2.0 * EDGE;
     let mut layout = Layout::sized(width, 0.0, style);
@@ -304,12 +338,12 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Layout {
     }
     if layout.parts.is_empty() {
         // Everything was taken out, so there is nothing to open.
-        return resting(style, facts);
+        return None;
     }
     if add_gear(&mut layout.parts, width, bottom + EDGE, facts) {
         bottom += GEAR + GAP;
     }
-    Layout { parts: layout.parts, ..Layout::sized(width, bottom + EDGE, style) }
+    Some(Layout { parts: layout.parts, ..Layout::sized(width, bottom + EDGE, style) })
 }
 
 /// Goes in the top right corner, next to the clock or the date. If neither is up there, everything
@@ -399,8 +433,35 @@ mod tests {
     #[test]
     fn resting_is_just_a_clock_in_the_middle() {
         let layout = solve(&View::Clock, &NotchStyle::default(), &facts());
-        assert_eq!((layout.width, layout.height, layout.radius), (140.0, 32.0, 14.0));
-        assert_eq!(layout.parts, [(Part::Clock, Rect::new(50.0, 7.0, 40.0, 18.0))]);
+        let pixels = [layout.width, layout.height, layout.radius].map(|size| (size * layout.zoom).round());
+        assert_eq!(pixels, [200.0, 32.0, 14.0]);
+        let clock = layout.parts[0].1;
+        assert_eq!((clock.width, clock.height), (40.0, 18.0));
+        assert!((clock.x * 2.0 + clock.width - layout.width).abs() < 0.01);
+    }
+
+    #[test]
+    fn open_it_is_as_big_as_the_dock() {
+        let dock = crate::settings::Dock::default().icon_size as f32;
+        let style = NotchStyle::default();
+        let layout = solve(&View::Player, &style, &facts());
+        let size = |wanted| {
+            layout.parts.iter().find(|(part, _)| *part == wanted).unwrap().1.height * layout.zoom / dock
+        };
+        assert!((1.0..1.3).contains(&size(Part::PlayPause)), "{}", size(Part::PlayPause));
+        assert!((1.3..1.9).contains(&size(Part::Cover)), "{}", size(Part::Cover));
+        let bigger = solve(&View::Player, &NotchStyle { scale: 120, ..style }, &facts());
+        assert!((bigger.zoom / layout.zoom - 1.2).abs() < 0.001);
+        assert_eq!(bigger.parts, layout.parts);
+    }
+
+    #[test]
+    fn resting_it_never_gets_taller() {
+        for scale in [50, 100, 200] {
+            let layout = solve(&View::Clock, &NotchStyle { scale, ..Default::default() }, &facts());
+            assert!((layout.height * layout.zoom - 32.0).abs() < 0.01);
+            assert!(layout.parts[0].1.height <= layout.height);
+        }
     }
 
     #[test]
@@ -408,7 +469,7 @@ mod tests {
         let style = with(&[Item::Wifi, Item::Clock, Item::NowPlaying], &[]);
         let layout = solve(&View::Clock, &style, &facts());
         assert_eq!(parts(&layout), [Part::Wifi, Part::Clock, Part::Cover, Part::SongTitle]);
-        assert_eq!(layout.width, 24.0 + 16.0 + 40.0 + 20.0 + 160.0 + 3.0 * 8.0);
+        assert!((layout.width - (24.0 + 16.0 + 40.0 + 20.0 + 160.0 + 3.0 * 8.0)).abs() < 0.01);
         check(&layout);
     }
 
@@ -422,7 +483,7 @@ mod tests {
     #[test]
     fn an_empty_notch_keeps_its_size() {
         let layout = solve(&View::Clock, &with(&[], &[]), &facts());
-        assert_eq!((layout.width, layout.parts.len()), (140.0, 0));
+        assert_eq!(((layout.width * layout.zoom).round(), layout.parts.len()), (200.0, 0));
         let opened = solve(&View::Expanded, &with(&[], &[]), &facts());
         assert_eq!(opened, layout);
     }
@@ -430,7 +491,7 @@ mod tests {
     #[test]
     fn the_player_is_small_and_complete() {
         let layout = solve(&View::Player, &NotchStyle::default(), &facts());
-        assert_eq!((layout.width, layout.height), (340.0, 72.0));
+        assert_eq!((layout.width, layout.height), (340.0, 68.0));
         let expected = [
             Part::Cover,
             Part::SongTitle,
@@ -450,7 +511,7 @@ mod tests {
         let unknown = Facts { has_progress: false, ..facts() };
         let layout = solve(&View::Player, &NotchStyle::default(), &unknown);
         assert!(!parts(&layout).contains(&Part::SongProgress));
-        assert_eq!(layout.height, 72.0);
+        assert_eq!(layout.height, 68.0);
         check(&layout);
     }
 
@@ -527,7 +588,8 @@ mod tests {
                         for view in [View::Clock, View::Popup(&popup), View::Player, View::Expanded] {
                             let layout = solve(&view, &style, &facts);
                             check(&layout);
-                            assert!(layout.width <= screen.0 && layout.height <= screen.1);
+                            let fits = |size: f32, room: f32| size * layout.zoom <= room + 0.01;
+                            assert!(fits(layout.width, screen.0) && fits(layout.height, screen.1));
                         }
                     }
                 }

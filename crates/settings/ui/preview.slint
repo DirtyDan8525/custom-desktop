@@ -12,6 +12,7 @@ export struct Scene {
     notch-width: length,
     notch-height: length,
     notch-radius: length,
+    notch-zoom: float,
     notch-glass: color,
     notch-items: [string],
     blur: bool,
@@ -19,8 +20,9 @@ export struct Scene {
 }
 
 component Words inherits Text {
+    in property <float> zoom: 1;
     color: #ffffff;
-    font-size: 13px;
+    font-size: 13px * root.zoom;
     font-weight: 600;
     vertical-alignment: center;
 }
@@ -28,10 +30,11 @@ component Words inherits Text {
 component Mark inherits VerticalLayout {
     in property <string> commands;
     in property <bool> dot;
+    in property <float> zoom: 1;
     alignment: center;
     Rectangle {
-        width: 16px;
-        height: 16px;
+        width: 16px * root.zoom;
+        height: 16px * root.zoom;
         Path {
             width: 100%;
             height: 100%;
@@ -44,10 +47,10 @@ component Mark inherits VerticalLayout {
             commands: root.commands;
         }
         if root.dot: Rectangle {
-            y: 11px;
-            width: 3px;
-            height: 3px;
-            border-radius: 1.5px;
+            y: 11px * root.zoom;
+            width: 3px * root.zoom;
+            height: 3px * root.zoom;
+            border-radius: self.width / 2;
             background: #ffffff;
         }
     }
@@ -194,31 +197,33 @@ export component Preview inherits Rectangle {
             height: notch.tall;
             width: self.preferred-width;
             x: (notch.width - self.width) / 2;
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 8px;
+            padding-left: 12px * root.scene.notch-zoom;
+            padding-right: 12px * root.scene.notch-zoom;
+            spacing: 8px * root.scene.notch-zoom;
             for item in root.scene.notch-items: HorizontalLayout {
-                if item == "clock": Words { font-family: root.scene.font; text: root.time; }
-                if item == "date": Words { font-family: root.scene.font; text: root.date; font-weight: 400; }
+                if item == "clock": Words { zoom: root.scene.notch-zoom; font-family: root.scene.font; text: root.time; }
+                if item == "date": Words { zoom: root.scene.notch-zoom; font-family: root.scene.font; text: root.date; font-weight: 400; }
                 if item == "now-playing": HorizontalLayout {
-                    spacing: 8px;
+                    spacing: 8px * root.scene.notch-zoom;
                     VerticalLayout {
                         alignment: center;
                         Rectangle {
-                            width: 20px;
-                            height: 20px;
+                            width: 20px * root.scene.notch-zoom;
+                            height: 20px * root.scene.notch-zoom;
                             border-radius: 5px;
                             background: @linear-gradient(140deg, #ff9a76 0%, #c2478f 100%);
                         }
                     }
-                    Words { font-family: root.scene.font; text: "Song title"; font-weight: 400; }
+                    Words { zoom: root.scene.notch-zoom; font-family: root.scene.font; text: "Song title"; font-weight: 400; }
                 }
                 if item == "wifi": Mark {
+                    zoom: root.scene.notch-zoom;
                     dot: true;
                     commands: "M 1.500 6.200 A 9.200 9.200 0 0 1 14.500 6.200 M 4 9 A 5.700 5.700 0 0 1 12 9";
                 }
-                if item == "bluetooth": Mark { commands: "M 4.500 5 L 11.500 11 L 8 14 L 8 2 L 11.500 5 L 4.500 11"; }
+                if item == "bluetooth": Mark { zoom: root.scene.notch-zoom; commands: "M 4.500 5 L 11.500 11 L 8 14 L 8 2 L 11.500 5 L 4.500 11"; }
                 if item == "volume": Mark {
+                    zoom: root.scene.notch-zoom;
                     commands: "M 2 6.200 L 4.500 6.200 L 8 3.200 L 8 12.800 L 4.500 9.800 L 2 9.800 Z M 10.700 5.800 A 3.200 3.200 0 0 1 10.700 10.200 M 12.600 3.900 A 5.800 5.800 0 0 1 12.600 12.100";
                 }
             }

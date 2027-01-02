@@ -34,6 +34,8 @@ mod pen;
 #[cfg(windows)]
 mod report;
 #[cfg(windows)]
+mod sample;
+#[cfg(windows)]
 mod start;
 #[cfg(windows)]
 mod start_view;
