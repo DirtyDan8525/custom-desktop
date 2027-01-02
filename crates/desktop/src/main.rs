@@ -10,9 +10,29 @@ mod app;
 #[cfg(windows)]
 mod apps;
 #[cfg(windows)]
+mod clock;
+#[cfg(windows)]
+mod cover;
+#[cfg(windows)]
 mod dock;
 #[cfg(windows)]
+mod dock_view;
+#[cfg(windows)]
+mod fullscreen;
+#[cfg(windows)]
 mod glass;
+#[cfg(windows)]
+mod monitor;
+#[cfg(windows)]
+mod notch;
+#[cfg(windows)]
+mod notch_view;
+#[cfg(windows)]
+mod pen;
+#[cfg(windows)]
+mod report;
+#[cfg(windows)]
+mod studio;
 #[cfg(windows)]
 mod tray;
 

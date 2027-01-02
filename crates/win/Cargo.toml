@@ -10,9 +10,11 @@ log.workspace = true
 windows = { version = "0.101", features = [
   "Devices_Radios",
   "Foundation",
+  "Media",
   "Media_Control",
   "Networking_Connectivity",
   "Storage_Streams",
+  "UI_Notifications",
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
@@ -24,6 +26,7 @@ windows = { version = "0.101", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Registry",
   "Win32_System_Threading",
+  "Win32_System_WinRT",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
