@@ -423,6 +423,7 @@ impl Dock {
         };
         let risen = self.floor - floor;
         let moved = self.screen != main.whole;
+        let first = self.screen == RECT::default();
         (self.screen, self.floor) = (main.whole, floor);
         // Another app may be under the mouse after this.
         self.hover(None);
@@ -462,7 +463,10 @@ impl Dock {
         }
         if moved {
             self.edge.hide();
-            self.look_around();
+            // A dock that was just turned on shows itself for a moment, whatever is in its way.
+            if !first {
+                self.look_around();
+            }
             if self.shown == Place::Tucked {
                 self.shown = Place::Gone;
             }
