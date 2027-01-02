@@ -7,7 +7,8 @@ fn main() -> windows::core::Result<()> {
     use windows::Foundation::TypedEventHandler;
     use windows::Media::{
         MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControls,
-        SystemMediaTransportControlsButton as Button, SystemMediaTransportControlsButtonPressedEventArgs,
+        SystemMediaTransportControlsButton as Button,
+        SystemMediaTransportControlsButtonPressedEventArgs as Pressed,
         SystemMediaTransportControlsTimelineProperties,
     };
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -15,7 +16,7 @@ fn main() -> windows::core::Result<()> {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DispatchMessageW, GetMessageW, MSG, SetTimer, WINDOW_EX_STYLE, WM_TIMER, WS_POPUP,
     };
-    use windows::core::{HSTRING, factory, w};
+    use windows::core::{HSTRING, Ref, factory, w};
 
     let title = std::env::args().nth(1).unwrap_or("A Test Song".into());
     unsafe {
@@ -30,9 +31,8 @@ fn main() -> windows::core::Result<()> {
         controls.SetIsPauseEnabled(true)?;
         controls.SetIsNextEnabled(true)?;
         let own = controls.clone();
-        controls.ButtonPressed(&TypedEventHandler::new(move |_, pressed: windows::core::Ref<_>| {
-            let pressed: &SystemMediaTransportControlsButtonPressedEventArgs = pressed.ok()?;
-            match pressed.Button()? {
+        controls.ButtonPressed(&TypedEventHandler::new(move |_, pressed: Ref<Pressed>| {
+            match pressed.ok()?.Button()? {
                 Button::Play => own.SetPlaybackStatus(MediaPlaybackStatus::Playing),
                 Button::Pause => own.SetPlaybackStatus(MediaPlaybackStatus::Paused),
                 _ => Ok(()),
