@@ -10,6 +10,7 @@
 mod fields;
 mod files;
 mod geometry;
+mod icons;
 mod layout;
 mod manifest;
 mod parse;
@@ -23,6 +24,7 @@ mod theme;
 mod value;
 
 pub use geometry::{Rect, Size, Transform};
+pub use icons::{ICON_SIZE, Ink, Shape, Step, icon};
 pub use layout::{Action, Align, ICONS, Node};
 pub use manifest::{Look, NEEDS, Widget, WidgetError, load, load_all};
 pub use scene::{Command, Draw, Hit, Picture, Scene, Use, Wake, meter_bars};
