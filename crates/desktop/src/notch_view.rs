@@ -70,6 +70,9 @@ enum Kind {
     Expanded,
 }
 
+/// Found pictures of programs, and their size. `None` if a program has none.
+type Icons = HashMap<(PathBuf, i32), Option<Rc<Picture>>>;
+
 /// What is on the glass for one kind of view.
 struct Content {
     root: ContainerVisual,
@@ -90,7 +93,7 @@ pub struct NotchView {
     /// Still fading away.
     old: Vec<ContainerVisual>,
     /// App icons for the volume list.
-    icons: RefCell<HashMap<(PathBuf, i32), Option<Rc<Picture>>>>,
+    icons: RefCell<Icons>,
 }
 
 impl NotchView {
