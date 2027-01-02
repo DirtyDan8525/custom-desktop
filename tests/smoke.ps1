@@ -30,17 +30,6 @@ function Log-Has([string]$Name, [string]$Text) {
     (Test-Path $file) -and (Select-String -Path $file -SimpleMatch $Text -Quiet)
 }
 
-# This machine has next to no apps in its Start menu, so it gets some while ours is running.
-function Add-Apps {
-    $shell = New-Object -ComObject WScript.Shell
-    $folder = Join-Path $env:APPDATA "Microsoft/Windows/Start Menu/Programs"
-    New-Item -ItemType Directory -Force $folder | Out-Null
-    foreach ($app in "Notepad=notepad", "Character Map=charmap", "Calculator=calc", "Task Manager=taskmgr", "Registry Editor=regedt32", "Resource Monitor=resmon", "System Information=msinfo32", "Disk Cleanup=cleanmgr", "Magnifier=magnify", "On-Screen Keyboard=osk", "Snipping Tool=snippingtool", "Remote Desktop Connection=mstsc", "Windows Explorer=explorer", "System Configuration=msconfig", "Performance Monitor=perfmon", "Volume Mixer=sndvol") {
-        $name, $file = $app -split "="
-        $path = "$env:SystemRoot\System32\$file.exe", "$env:SystemRoot\$file.exe" | Where-Object { Test-Path $_ } | Select-Object -First 1
-        if ($path) { $link = $shell.CreateShortcut("$folder\$name.lnk"); $link.TargetPath = $path; $link.Save() }
-    }
-}
 $theme = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 Write-Host "transparency effects were: $((Get-ItemProperty $theme -ErrorAction SilentlyContinue).EnableTransparency)"
 Set-ItemProperty $theme EnableTransparency 1 -Type DWord
@@ -217,11 +206,8 @@ function Small-Frames([string]$Name) {
     Write-Host "$Name after $(($times | ForEach-Object { $_ - $times[0] }) -join ', ') ms"
     Write-Host "PNG $Name $([Convert]::ToBase64String($m.ToArray()))"
 }
-Write-Host "Windows lists $((Get-StartApps).Count) apps"
-Add-Apps
-Wait-Until "Windows lists the new apps" { (Get-StartApps).Name -contains "Notepad" }
-Write-Host "Windows lists $((Get-StartApps).Count) apps"
-Wait-Until "the Start menu notices them" { [int]((Select-String "$data/desktop.log" -Pattern 'Start menu: (\d+) apps').Matches | Select-Object -Last 1).Groups[1].Value -gt 10 }
+Wait-Until "the Start menu knows the apps" { Log-Has desktop "Start menu:" }
+Write-Host "apps here: $((Get-StartApps | ForEach-Object { "$($_.Name) = $($_.AppID)" }) -join ' | ')"
 [Ui]::Click(200, 95)
 Start-Sleep 1
 $front = [Ui]::GetForegroundWindow()
@@ -252,14 +238,13 @@ if ([Ui]::GetForegroundWindow() -ne (Dock)) { throw "the Windows key did not bri
 Wait-Until "a click somewhere else closes it" { Menu-Closed }
 Start-Click
 Wait-Until "it opens once more" { Menu-Open }
-Type-Keys "notepad"
-Screenshot "start-notepad"
+Type-Keys "display"
 Type-Keys "{ENTER}"
-Wait-Until "Enter opens an app" { Get-Process notepad -ErrorAction SilentlyContinue }
+Wait-Until "Enter opens what was found" { Get-Process SystemSettings -ErrorAction SilentlyContinue }
 Wait-Until "and closes the menu" { Menu-Closed }
 Start-Sleep 2
 Write-Host "in front after that: $(Front-Name)"
-Get-Process notepad | Stop-Process -Force
+Get-Process SystemSettings, ApplicationFrameHost -ErrorAction SilentlyContinue | Stop-Process -Force
 if (-not (Test-Path "$data/opened.txt")) { throw "the opened app was not remembered" }
 [Ui]::ShowWindow((Test-Window), 3) | Out-Null
 Wait-Until "the dock hides again" { -not (Dock-Out) }
@@ -370,10 +355,12 @@ Wait-Until "the dock shrinks when it closes" { $n = Dock-Rect; ($n.R - $n.L) -lt
 
 $first = (Desktop).Id
 # Somebody who has used the Start menu for a while.
-$ids = (Get-StartApps | Where-Object { $_.AppID -notmatch "^http|\.(url|txt|html?)$" }).AppID | Select-Object -First 26
+# The machine has next to no apps, so pages of the settings are the pins.
+$apps = @((Get-StartApps).AppID)
+$pins = @("display", "sound", "notifications", "multitasking", "about", "bluetooth", "clipboard", "nightlight" | ForEach-Object { "ms-settings:$_" }) + $apps[0]
 $seconds = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-$n = 0; $ids | Select-Object -Skip 4 | ForEach-Object { $n++; "$(30 - $n).0`t$($seconds - 60 * (($n * 7) % 23))`t$_" } | Set-Content "$data/opened.txt"
-Set-Content "$data/settings.toml" "[start]`npinned = [$(($ids | Select-Object -First 4 | ForEach-Object { "'$_'" }) -join ', ')]"
+$n = 0; $apps | Select-Object -Skip 1 | ForEach-Object { $n++; "$(30 - $n).0`t$($seconds - 60 * $n)`t$_" } | Set-Content "$data/opened.txt"
+Set-Content "$data/settings.toml" "[start]`npinned = [$(($pins | ForEach-Object { "'$_'" }) -join ', ')]"
 Set-Content "$data/taskbar-hidden" "appbar-state=2"
 Stop-Process -Id $first -Force
 Wait-Until "the guard brings the taskbar back after a crash" { -not (Test-Path "$data/taskbar-hidden") }
