@@ -179,6 +179,8 @@ pub struct Layout {
     pub radius: i32,
     /// Extra room between pinned apps and the rest.
     pub divider: i32,
+    /// Room for the Start button, left of all apps.
+    start: i32,
     pinned: i32,
     count: i32,
 }
@@ -198,13 +200,24 @@ impl Layout {
             gap: px(settings.gap),
             radius: px(settings.corner_radius),
             divider: if split { px(11) } else { 0 },
+            start: 0,
             pinned,
             count,
         }
     }
 
+    /// Makes room for the Start button.
+    pub fn with_start(self) -> Self {
+        Self { start: self.cell, ..self }
+    }
+
+    /// Whether the Start button is at this place.
+    pub fn hits_start(&self, x: i32, y: i32) -> bool {
+        (self.edge..self.edge + self.start).contains(&x) && (0..self.height()).contains(&y)
+    }
+
     pub fn width(&self) -> i32 {
-        self.edge * 2 + self.cell * self.count + self.divider
+        self.edge * 2 + self.start + self.cell * self.count + self.divider
     }
 
     pub fn height(&self) -> i32 {
@@ -218,12 +231,12 @@ impl Layout {
 
     pub fn cell_left(&self, index: usize) -> i32 {
         let index = index as i32;
-        self.edge + self.cell * index + if index >= self.pinned { self.divider } else { 0 }
+        self.edge + self.start + self.cell * index + if index >= self.pinned { self.divider } else { 0 }
     }
 
     /// Where the line between pinned and other apps goes.
     pub fn divider_x(&self) -> Option<i32> {
-        (self.divider > 0).then(|| self.edge + self.cell * self.pinned + self.divider / 2)
+        (self.divider > 0).then(|| self.edge + self.start + self.cell * self.pinned + self.divider / 2)
     }
 
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
@@ -359,6 +372,13 @@ mod tests {
             assert_eq!(layout.hit(layout.divider_x().unwrap(), 5), None);
             assert_eq!((layout.cell - layout.icon) % 2, 0, "blurry icons");
             assert!(layout.cell_left(2) + layout.cell <= layout.width() - layout.edge);
+
+            let (before, layout) = (layout, layout.with_start());
+            assert_eq!(layout.width(), before.width() + layout.cell);
+            assert_eq!(layout.cell_left(0), before.cell_left(0) + layout.cell);
+            assert!(layout.hits_start(layout.edge, 5) && !layout.hits_start(layout.cell_left(0), 5));
+            assert_eq!(layout.hit(layout.edge, 5), None);
+            assert!(!before.hits_start(before.edge, 5));
         }
     }
 }

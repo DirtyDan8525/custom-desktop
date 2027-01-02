@@ -76,6 +76,7 @@ impl Default for Settings {
             start_with_windows: false,
             look: Look::default(),
             dock: Dock::default(),
+            start: Start::default(),
             notch: NotchStyle::default(),
         }
     }
@@ -105,6 +106,8 @@ impl Default for Dock {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Start {
+    /// Show the button that opens our Start menu, at the left end of the dock.
+    pub button: bool,
     /// Open our Start menu with the Windows key. Off, the key belongs to Windows.
     pub windows_key: bool,
     /// Show pinned apps. Off hides them without forgetting them.
@@ -115,7 +118,7 @@ pub struct Start {
 
 impl Default for Start {
     fn default() -> Self {
-        Self { windows_key: false, show_pinned: true, pinned: Vec::new() }
+        Self { button: true, windows_key: false, show_pinned: true, pinned: Vec::new() }
     }
 }
 

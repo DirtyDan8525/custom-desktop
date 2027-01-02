@@ -303,8 +303,13 @@ impl Panel {
         Rect::default()
     }
 
+    /// How far the list is scrolled down.
+    pub fn scroll(&self) -> i32 {
+        self.scroll
+    }
+
     /// Of everything listed, also what has to be scrolled to.
-    fn height(&self) -> i32 {
+    pub fn height(&self) -> i32 {
         if self.is_home() {
             home_height(&self.frame, &self.sections)
         } else {
