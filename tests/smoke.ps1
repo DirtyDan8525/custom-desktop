@@ -59,6 +59,10 @@ public static class Ui {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] static extern bool SystemParametersInfoW(int a, int b, out Rect r, int f);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Put(int a, int b, IntPtr on, int f);
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool Get(int a, int b, out int on, int f);
+  public static bool Animations() { int on; Get(0x1042, 0, out on, 0); return on != 0; }
+  public static void Animate(bool on) { Put(0x1043, 0, (IntPtr)(on ? 1 : 0), 0); }
   public static int FreeBottom() { Rect r; SystemParametersInfoW(48, 0, out r, 0); return r.B; }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct Mode {
@@ -108,6 +112,9 @@ Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Name -notin "expl
 Wait-Until "the dock is there when nothing is in its way" { [Ui]::IsWindowVisible((Dock)) }
 Start-Sleep 1
 $before = Dock-Rect
+$animated = [Ui]::Animations()
+[Ui]::Animate($true)
+Write-Host "animations were on: $animated, now: $([Ui]::Animations())"
 $form = Start-Process powershell -PassThru -ArgumentList '-NoProfile','-WindowStyle','Hidden','-Command',"Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object Windows.Forms.Form; `$f.Text = 'Dock test window'; `$f.StartPosition = 'Manual'; `$f.Location = '80,80'; [Windows.Forms.Application]::Run(`$f)"
 function Test-Window { [Ui]::FindWindowW([NullString]::Value, "Dock test window") }
 Wait-Until "a test window opens" { (Test-Window) -ne [IntPtr]::Zero }
@@ -151,6 +158,14 @@ Screenshot "dock-over-window"
 Wait-Until "it leaves again after the mouse" { -not (Dock-Out) }
 [Ui]::ShowWindow((Test-Window), 9) | Out-Null
 Wait-Until "it comes back when there is room" { Dock-Out }
+Start-Sleep 1
+[Ui]::Animate($false)
+[Ui]::ShowWindow((Test-Window), 3) | Out-Null
+Frames "frames-animations-off" $r
+Wait-Until "it also hides without animations" { -not (Dock-Out) }
+[Ui]::ShowWindow((Test-Window), 9) | Out-Null
+Wait-Until "and comes back" { Dock-Out }
+[Ui]::Animate($true)
 # The notch.
 $wide = [Ui]::GetSystemMetrics(0); $tall = [Ui]::GetSystemMetrics(1); $middle = [int]($wide / 2)
 Wait-Until "the notch is at the top, in the middle" { [Ui]::IsWindowVisible((Notch)) -and (Notch-InPlace) }
@@ -159,6 +174,7 @@ Write-Host "notch is $rest high"
 Notch-Shot "notch-rest"
 $front = [Ui]::GetForegroundWindow()
 [Ui]::SetCursorPos($middle, 10) | Out-Null
+Start-Sleep -Milliseconds 250
 Frames "frames-notch" @{ L = $middle - 170; T = 20; R = $middle + 170; B = 90 }
 Wait-Until "it opens when the mouse rests on it" { (Notch-High) -gt $rest }
 Start-Sleep 1
