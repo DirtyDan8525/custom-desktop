@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod dock;
 pub mod exit;
 pub mod fetch;
+pub mod live;
 pub mod logfile;
 pub mod marker;
 pub mod notch;
