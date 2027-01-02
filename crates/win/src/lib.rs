@@ -5,6 +5,7 @@ pub mod autostart;
 pub mod installed;
 pub mod instance;
 pub mod media;
+pub mod quiet;
 pub mod radios;
 pub mod start_key;
 pub mod taskbar;

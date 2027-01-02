@@ -156,6 +156,11 @@ impl Notch {
         }
     }
 
+    /// Whether a click opened it, so that it stays until a click somewhere else.
+    pub fn is_pinned(&self) -> bool {
+        !self.fullscreen && matches!(self.now, Now::Expanded { pinned: true, .. })
+    }
+
     /// When to call `tick`, or `None` to sleep until something happens. The minute changing on
     /// the clock is not included.
     pub fn next_wake(&self) -> Option<Instant> {
@@ -732,6 +737,18 @@ mod tests {
         desk.notch.cursor_left(desk.now);
         desk.wait(5_000);
         assert_eq!(desk.sees(), "expanded");
+    }
+
+    #[test]
+    fn only_a_click_keeps_it_open() {
+        let mut desk = Desk::new();
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(350);
+        assert!(!desk.notch.is_pinned());
+        desk.notch.clicked(desk.now);
+        assert!(desk.notch.is_pinned());
+        desk.notch.dismiss(desk.now);
+        assert!(!desk.notch.is_pinned());
     }
 
     #[test]

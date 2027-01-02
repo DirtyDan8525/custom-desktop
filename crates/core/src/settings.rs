@@ -5,6 +5,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::notch_style::NotchStyle;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -13,6 +15,7 @@ pub struct Settings {
     pub look: Look,
     pub dock: Dock,
     pub start: Start,
+    pub notch: NotchStyle,
 }
 
 /// Shared by everything we draw, so the dock, notch and widgets always match.
@@ -23,6 +26,18 @@ pub struct Look {
     pub glass_color: String,
     /// How strong that color is, from 0 (clear glass) to 100 (almost solid).
     pub glass_strength: u32,
+    /// `"auto"` blurs what is behind the glass whenever Windows can. `"blur"` always tries to, and
+    /// `"simple"` is plain see-through glass.
+    pub glass: GlassMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GlassMode {
+    #[default]
+    Auto,
+    Blur,
+    Simple,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,7 +60,7 @@ pub struct Dock {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { glass_color: "auto".into(), glass_strength: 45 }
+        Self { glass_color: "auto".into(), glass_strength: 45, glass: GlassMode::Auto }
     }
 }
 
@@ -152,6 +167,18 @@ mod tests {
         assert!(!Settings::default().start.windows_key);
         assert!(!Settings::parse("[start]\npinned = [\"Steam\"]\n").unwrap().start.windows_key);
         assert!(Settings::parse("[start]\nwindows_key = true\n").unwrap().start.windows_key);
+    }
+
+    #[test]
+    fn the_notch_is_on_unless_switched_off() {
+        assert!(Settings::parse("[notch]\nwidth = 200\n").unwrap().notch.enabled);
+        assert!(!Settings::parse("[notch]\nenabled = false\n").unwrap().notch.enabled);
+    }
+
+    #[test]
+    fn the_kind_of_glass_can_be_forced() {
+        assert_eq!(Settings::default().look.glass, GlassMode::Auto);
+        assert_eq!(Settings::parse("[look]\nglass = 'simple'\n").unwrap().look.glass, GlassMode::Simple);
     }
 
     #[test]

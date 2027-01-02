@@ -17,6 +17,7 @@ pub const CLICKED: u32 = WM_APP + 1;
 pub enum Choice {
     Settings,
     Logs,
+    RefreshGlass,
     Quit,
 }
 
@@ -48,7 +49,11 @@ pub fn remove(window: HWND) {
 }
 
 pub fn menu(window: HWND) -> Option<Choice> {
-    let items = [(Choice::Settings, w!("Open settings")), (Choice::Logs, w!("Open log folder"))];
+    let items = [
+        (Choice::Settings, w!("Open settings")),
+        (Choice::Logs, w!("Open log folder")),
+        (Choice::RefreshGlass, w!("Refresh glass")),
+    ];
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         for (index, (_, text)) in items.iter().enumerate() {

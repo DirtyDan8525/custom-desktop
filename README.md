@@ -27,6 +27,23 @@ cargo build --workspace --release
 
 Settings and logs are in `%LOCALAPPDATA%\CustomDesktop-data`.
 
+The notch and the glass can be changed in `settings.toml`, and changes show right away:
+
+```toml
+[look]
+glass = "auto"        # or "blur", or "simple" for plain see-through glass
+
+[notch]
+enabled = true
+width = 140
+height = 32
+corner_radius = 14
+popup_seconds = 5
+player_on_hover = true
+resting = ["clock"]
+expanded = ["date", "clock", "wifi", "bluetooth", "now-playing", "volume"]
+```
+
 ## License
 
 GPL-3.0
