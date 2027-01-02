@@ -1,0 +1,227 @@
+import { Theme } from "theme.slint";
+
+export struct Scene {
+    dock: bool,
+    icon: length,
+    cell: length,
+    edge: length,
+    gap: length,
+    dock-radius: length,
+    dock-glass: color,
+    notch: bool,
+    notch-width: length,
+    notch-height: length,
+    notch-radius: length,
+    notch-glass: color,
+    notch-items: [string],
+    blur: bool,
+    font: string,
+}
+
+component Words inherits Text {
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+component Mark inherits VerticalLayout {
+    in property <string> commands;
+    in property <bool> dot;
+    alignment: center;
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 16;
+            viewbox-height: 16;
+            stroke: #ffffff;
+            stroke-width: 1.4px;
+            stroke-line-cap: round;
+            stroke-line-join: round;
+            commands: root.commands;
+        }
+        if root.dot: Rectangle {
+            y: 11px;
+            width: 3px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: #ffffff;
+        }
+    }
+}
+
+// Shows the same piece of wallpaper that is behind it, blurred, with color and a bright edge.
+component Glass inherits Rectangle {
+    in property <image> behind;
+    in property <length> behind-x;
+    in property <length> behind-y;
+    in property <length> behind-width;
+    in property <length> behind-height;
+    in property <color> tint;
+    clip: true;
+    Image {
+        x: root.behind-x - root.x;
+        y: root.behind-y - root.y;
+        width: root.behind-width;
+        height: root.behind-height;
+        source: root.behind;
+    }
+    Rectangle { background: root.tint; }
+    @children
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: 1px;
+        border-color: @linear-gradient(180deg, #ffffff10 0%, #ffffff1a 55%, #ffffff60 100%);
+    }
+}
+
+// A small desktop in real size. Each page looks at its own part of it: the dock is at the bottom,
+// the notch at the top, and the last page sees both.
+export component Preview inherits Rectangle {
+    in property <Scene> scene;
+    in property <image> sharp;
+    in property <image> blurred;
+    in property <int> page;
+    in property <string> time;
+    in property <string> date;
+
+    private property <length> screen: page == 2 ? self.height : 430px;
+    private property <length> camera: page == 0 ? self.height - screen : 0px;
+    private property <length> paper-height: self.width * 860 / 1280;
+    private property <length> paper-y: page == 0 ? self.height - paper-height : page == 1 ? 0px : (self.height - paper-height) / 2;
+    animate screen, camera, paper-y { duration: 420ms; easing: cubic-bezier(0.3, 0, 0.1, 1); }
+    // The biggest dock and notch do not both fit.
+    private property <float> zoom: page == 2 ? min(1, (self.height - 20px) / (scene.edge * 2 + scene.cell + scene.gap + scene.notch-height)) : 1;
+    animate zoom { duration: 420ms; easing: cubic-bezier(0.3, 0, 0.1, 1); }
+
+    private property <image> behind: scene.blur ? blurred : sharp;
+    border-radius: 12px;
+    clip: true;
+    accessible-role: image;
+    accessible-label: "Preview of your dock and notch";
+
+    Image {
+        y: root.paper-y;
+        width: root.width;
+        height: root.paper-height;
+        source: root.sharp;
+    }
+
+    dock := Glass {
+        private property <length> cell: root.scene.cell * root.zoom;
+        private property <length> icon: root.scene.icon * root.zoom;
+        private property <length> edge: root.scene.edge * root.zoom;
+        private property <length> gap: root.scene.gap * root.zoom;
+        private property <length> down: root.scene.dock ? 0px : self.height + self.gap + 20px;
+        animate cell, icon, edge, gap { duration: 110ms; easing: ease-out; }
+        animate down { duration: 360ms; easing: cubic-bezier(0.4, 0, 0.1, 1); }
+        width: self.edge * 2 + self.cell * 5;
+        height: self.edge * 2 + self.cell;
+        x: (root.width - self.width) / 2;
+        y: root.camera + root.screen - self.gap - self.height + self.down;
+        border-radius: min(root.scene.dock-radius * root.zoom, self.height / 2);
+        animate border-radius { duration: 110ms; easing: ease-out; }
+        behind: root.behind;
+        behind-y: root.paper-y;
+        behind-width: root.width;
+        behind-height: root.paper-height;
+        tint: root.scene.dock-glass;
+        animate tint { duration: 200ms; }
+
+        for app[i] in [
+            { from: #ffd35c, to: #f2a51f, mark: "M 5 8 A 1.500 1.500 0 0 1 6.500 6.500 L 10 6.500 L 12 8.500 L 17.500 8.500 A 1.500 1.500 0 0 1 19 10 L 19 16 A 1.500 1.500 0 0 1 17.500 17.500 L 6.500 17.500 A 1.500 1.500 0 0 1 5 16 Z" },
+            { from: #5cc3ff, to: #2673e6, mark: "M 12 5 A 7 7 0 1 0 12 19 A 7 7 0 1 0 12 5 Z M 12 8 A 4 4 0 1 1 12 16 A 4 4 0 1 1 12 8 Z" },
+            { from: #8f8cf7, to: #5a55dc, mark: "M 7.500 6.500 L 16.500 6.500 A 2 2 0 0 1 18.500 8.500 L 18.500 13 A 2 2 0 0 1 16.500 15 L 12 15 L 8.500 18 L 8.500 15 L 7.500 15 A 2 2 0 0 1 5.500 13 L 5.500 8.500 A 2 2 0 0 1 7.500 6.500 Z" },
+            { from: #4fdc8b, to: #17a65a, mark: "M 9 6.500 L 18 12 L 9 17.500 Z" },
+            { from: #ff8f8a, to: #e2464f, mark: "M 6 6 L 18 6 L 18 8.500 L 6 8.500 Z M 6 10.750 L 18 10.750 L 18 13.250 L 6 13.250 Z M 6 15.500 L 13 15.500 L 13 18 L 6 18 Z" },
+        ]: Rectangle {
+            x: dock.edge + dock.cell * i;
+            y: dock.edge;
+            width: dock.cell;
+            height: dock.cell;
+            background: i == 1 ? #ffffff22 : transparent;
+            border-radius: max(4px, dock.border-radius - dock.edge);
+            Rectangle {
+                width: dock.icon;
+                height: dock.icon;
+                border-radius: dock.icon * 0.23;
+                background: @linear-gradient(180deg, app.from 0%, app.to 100%);
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    fill-rule: evenodd;
+                    fill: #fffffff0;
+                    commands: app.mark;
+                }
+            }
+            if i < 3: Rectangle {
+                private property <length> dot: max(3px, round(dock.icon / 9px) * 1px);
+                width: i == 1 ? self.dot * 3.5 : self.dot;
+                height: self.dot;
+                border-radius: self.dot / 2;
+                y: dock.cell + dock.edge / 2 - self.dot / 2 - 1px;
+                background: i == 1 ? #ffffffeb : #ffffff96;
+            }
+        }
+    }
+
+    notch := Glass {
+        private property <length> tall: root.scene.notch-height * root.zoom;
+        private property <length> round: min(root.scene.notch-radius * root.zoom, min(self.tall, self.width / 2));
+        private property <length> up: root.scene.notch ? 0px : self.tall + 20px;
+        animate tall, round { duration: 110ms; easing: ease-out; }
+        animate up { duration: 360ms; easing: cubic-bezier(0.4, 0, 0.1, 1); }
+        // The round top corners are above the edge of the screen.
+        width: min(root.width - 24px, max(root.scene.notch-width, row.preferred-width) * root.zoom);
+        height: self.tall + self.round;
+        x: (root.width - self.width) / 2;
+        y: root.camera - self.round - self.up;
+        border-radius: self.round;
+        animate width { duration: 180ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
+        behind: root.behind;
+        behind-y: root.paper-y;
+        behind-width: root.width;
+        behind-height: root.paper-height;
+        tint: root.scene.notch-glass;
+        animate tint { duration: 200ms; }
+        row := HorizontalLayout {
+            y: notch.round;
+            height: notch.tall;
+            width: self.preferred-width;
+            x: (notch.width - self.width) / 2;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            for item in root.scene.notch-items: HorizontalLayout {
+                if item == "clock": Words { font-family: root.scene.font; text: root.time; }
+                if item == "date": Words { font-family: root.scene.font; text: root.date; font-weight: 400; }
+                if item == "now-playing": HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 20px;
+                            height: 20px;
+                            border-radius: 5px;
+                            background: @linear-gradient(140deg, #ff9a76 0%, #c2478f 100%);
+                        }
+                    }
+                    Words { font-family: root.scene.font; text: "Song title"; font-weight: 400; }
+                }
+                if item == "wifi": Mark {
+                    dot: true;
+                    commands: "M 1.500 6.200 A 9.200 9.200 0 0 1 14.500 6.200 M 4 9 A 5.700 5.700 0 0 1 12 9";
+                }
+                if item == "bluetooth": Mark { commands: "M 4.500 5 L 11.500 11 L 8 14 L 8 2 L 11.500 5 L 4.500 11"; }
+                if item == "volume": Mark {
+                    commands: "M 2 6.200 L 4.500 6.200 L 8 3.200 L 8 12.800 L 4.500 9.800 L 2 9.800 Z M 10.700 5.800 A 3.200 3.200 0 0 1 10.700 10.200 M 12.600 3.900 A 5.800 5.800 0 0 1 12.600 12.100";
+                }
+            }
+        }
+    }
+}
