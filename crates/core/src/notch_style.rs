@@ -88,6 +88,10 @@ impl<'de> Deserialize<'de> for Items {
 #[serde(default)]
 pub struct NotchStyle {
     pub enabled: bool,
+    /// How big everything in the notch is, in percent. While resting, only as far as the height
+    /// allows.
+    #[serde(deserialize_with = "within::<_, 50, 200>")]
+    pub scale: u32,
     /// Width while resting. It grows by itself if the things in it need more room.
     #[serde(deserialize_with = "within::<_, 60, 800>")]
     pub width: u32,
@@ -112,7 +116,8 @@ impl Default for NotchStyle {
     fn default() -> Self {
         Self {
             enabled: true,
-            width: 140,
+            scale: 100,
+            width: 200,
             height: 32,
             corner_radius: 14,
             popup_seconds: 5,
