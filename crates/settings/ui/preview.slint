@@ -15,6 +15,7 @@ export struct Scene {
     notch-glass: color,
     notch-items: [string],
     blur: bool,
+    font: string,
 }
 
 component Words inherits Text {
@@ -197,8 +198,8 @@ export component Preview inherits Rectangle {
             padding-right: 12px;
             spacing: 8px;
             for item in root.scene.notch-items: HorizontalLayout {
-                if item == "clock": Words { text: root.time; }
-                if item == "date": Words { text: root.date; font-weight: 400; }
+                if item == "clock": Words { font-family: root.scene.font; text: root.time; }
+                if item == "date": Words { font-family: root.scene.font; text: root.date; font-weight: 400; }
                 if item == "now-playing": HorizontalLayout {
                     spacing: 8px;
                     VerticalLayout {
@@ -210,7 +211,7 @@ export component Preview inherits Rectangle {
                             background: @linear-gradient(140deg, #ff9a76 0%, #c2478f 100%);
                         }
                     }
-                    Words { text: "Song title"; font-weight: 400; }
+                    Words { font-family: root.scene.font; text: "Song title"; font-weight: 400; }
                 }
                 if item == "wifi": Mark {
                     dot: true;

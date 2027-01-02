@@ -24,6 +24,7 @@ toml_edit = "0.25"
 cd-win.workspace = true
 windows = { version = "0.101", features = [
   "Win32_Foundation",
+  "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dwm",
   "Win32_System_Com",
   "Win32_UI_Shell",

@@ -2,7 +2,7 @@
 //! file, undo and reset all work from this list. Ranges must match what the app accepts, which the
 //! tests check.
 
-use Kind::{Choice, Color, Items, Number, Toggle};
+use Kind::{Choice, Color, Font, Items, Number, Toggle};
 
 pub struct Page {
     pub id: &'static str,
@@ -32,6 +32,8 @@ pub enum Kind {
     Items,
     /// `"auto"` or `"#rrggbb"`.
     Color,
+    /// `"auto"` or the name of an installed font.
+    Font,
 }
 
 const fn row(key: &'static str, title: &'static str, note: &'static str, kind: Kind) -> Row {
@@ -100,16 +102,19 @@ pub const PAGES: &[Page] = &[
     Page {
         id: "glass",
         title: "Glass and color",
-        groups: &[&[
-            row("look.glass_color", "Color", "", Color),
-            row("look.glass_strength", "Strength", "", Number { low: 0, high: 100, unit: "%" }),
-            row(
-                "look.glass",
-                "Blur",
-                "Automatic turns it off to save battery",
-                Choice(&[("auto", "Automatic"), ("blur", "Always"), ("simple", "Never")]),
-            ),
-        ]],
+        groups: &[
+            &[
+                row("look.glass_color", "Color", "", Color),
+                row("look.glass_strength", "Strength", "", Number { low: 0, high: 100, unit: "%" }),
+                row(
+                    "look.glass",
+                    "Blur",
+                    "Automatic turns it off to save battery",
+                    Choice(&[("auto", "Automatic"), ("blur", "Always"), ("simple", "Never")]),
+                ),
+            ],
+            &[row("look.font", "Font", "For the text in the dock and the notch", Font)],
+        ],
     },
 ];
 
@@ -161,6 +166,7 @@ mod tests {
                 Number { low, high, .. } => vec![low.to_string(), high.to_string()],
                 Choice(choices) => choices.iter().map(|(value, _)| format!("\"{value}\"")).collect(),
                 Items => vec!["[]".into(), "[\"volume\", \"clock\"]".into()],
+                Font => vec!["\"auto\"".into(), "\"Comic Sans MS\"".into()],
                 Color => vec!["\"auto\"".into(), "\"#1e3a5f\"".into()],
             };
             for text in texts {

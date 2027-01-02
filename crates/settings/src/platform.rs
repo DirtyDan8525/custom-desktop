@@ -16,6 +16,9 @@ mod windows_only {
     use slint::winit_030::WinitWindowAccessor;
     use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    };
     use windows::Win32::Graphics::Dwm::{
         DWMSBT_MAINWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute,
     };
@@ -68,6 +71,36 @@ mod windows_only {
     pub fn font() -> &'static str {
         let fonts = std::env::var_os("WINDIR").map(|windows| Path::new(&windows).join("Fonts/SegUIVar.ttf"));
         if fonts.is_some_and(|font| font.exists()) { "Segoe UI Variable Text" } else { "Segoe UI" }
+    }
+
+    /// Every font with letters in it, by name. Call from a thread of its own.
+    pub fn fonts() -> Vec<String> {
+        let read = |installed: &IDWriteFontCollection, index| unsafe {
+            let family = installed.GetFontFamily(index).ok()?;
+            let font = family.GetFont(0).ok()?;
+            if font.IsSymbolFont().as_bool() || !font.HasCharacter('a' as u32).ok()?.as_bool() {
+                return None;
+            }
+            let names = family.GetFamilyNames().ok()?;
+            let mut name = vec![0; names.GetStringLength(0).ok()? as usize + 1];
+            names.GetString(0, &mut name).ok()?;
+            name.pop();
+            String::from_utf16(&name).ok().filter(|name| !name.starts_with('@'))
+        };
+        let mut installed = None;
+        let collection = unsafe {
+            DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED)
+                .and_then(|factory| factory.GetSystemFontCollection(&mut installed, false))
+        };
+        if let Err(error) = collection {
+            log::warn!("could not list the fonts: {error}");
+        }
+        let Some(installed) = installed else { return Vec::new() };
+        let count = unsafe { installed.GetFontFamilyCount() };
+        let mut names: Vec<String> = (0..count).filter_map(|index| read(&installed, index)).collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names.dedup();
+        names
     }
 
     /// Call from a thread of its own.
@@ -126,6 +159,10 @@ mod elsewhere {
 
     pub fn font() -> &'static str {
         "Inter"
+    }
+
+    pub fn fonts() -> Vec<String> {
+        ["DejaVu Serif", "Inter", "Inter Display"].map(Into::into).into()
     }
 
     pub fn wallpaper() -> Option<PathBuf> {

@@ -5,19 +5,24 @@ use std::rc::Rc;
 
 use cd_core::settings::Settings;
 use cd_core::{dock, tint};
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use crate::rows::{COLORS, Kind as RowKind, NOTCH_ITEMS, PAGES, Page, Row};
 use crate::store::{Store, lookup};
-use crate::{Actions, Chip, Group, Kind, PageView, RowView, Scene, SettingsWindow, Swatch, preview};
+use crate::{
+    Actions, Chip, Group, Kind, PageView, RowView, Scene, SettingsWindow, Swatch, platform, preview,
+};
 
 /// The dock in the preview has this many apps.
 const SAMPLE_APPS: usize = 5;
+const WINDOWS_FONT: &str = "Same as Windows";
 
 pub struct View {
     pub wallpaper: tint::Color,
     pages: Rc<VecModel<PageView>>,
     rows: Vec<Shown>,
+    /// What can be picked as a font. The first is the one of Windows.
+    fonts: Rc<VecModel<SharedString>>,
 }
 
 /// One row on the screen and where it is.
@@ -31,7 +36,8 @@ struct Shown {
 impl View {
     pub fn new(window: &SettingsWindow) -> Self {
         let mut rows = Vec::new();
-        let pages: VecModel<PageView> = PAGES.iter().map(|page| build(page, &mut rows)).collect();
+        let fonts = Rc::new(VecModel::from(vec![WINDOWS_FONT.into()]));
+        let pages: VecModel<PageView> = PAGES.iter().map(|page| build(page, &mut rows, &fonts)).collect();
         let pages = Rc::new(pages);
         window.set_pages(pages.clone().into());
         let swatches: VecModel<Swatch> = COLORS
@@ -44,7 +50,26 @@ impl View {
         window.global::<Actions>().set_swatches(ModelRc::new(swatches));
         window.set_time("10:24".into());
         window.set_date("Thu, Jun 12".into());
-        Self { wallpaper: tint::NEUTRAL, pages, rows }
+        Self { wallpaper: tint::NEUTRAL, pages, rows, fonts }
+    }
+
+    pub fn set_fonts(&self, names: Vec<String>) {
+        let names = names.into_iter().map(Into::into);
+        self.fonts.set_vec([WINDOWS_FONT.into()].into_iter().chain(names).collect::<Vec<_>>());
+    }
+
+    /// The name to write for this place in the list.
+    pub fn font(&self, index: usize) -> Option<String> {
+        if index == 0 { Some("auto".into()) } else { self.fonts.row_data(index).map(Into::into) }
+    }
+
+    /// The font of Windows is used for one that is not installed.
+    fn font_index(&self, name: &str) -> usize {
+        self.fonts
+            .iter()
+            .skip(1)
+            .position(|font| font.eq_ignore_ascii_case(name.trim()))
+            .map_or(0, |at| at + 1)
     }
 
     pub fn show(&self, window: &SettingsWindow, store: &Store) {
@@ -77,6 +102,7 @@ impl View {
                 let index = choices.iter().position(|(name, _)| Some(*name) == value.as_str());
                 new.number = index.unwrap_or_default() as i32;
             }
+            RowKind::Font => new.number = self.font_index(value.as_str().unwrap_or_default()) as i32,
             RowKind::Items => {
                 let on = items(settings, key);
                 new.chips_on = on.len() as i32;
@@ -125,7 +151,13 @@ impl View {
             slint::Color::from_argb_u8(alpha, red, green, blue)
         };
         let names = items(settings, "notch.resting").into_iter().map(Into::into);
+        let font = self.font_index(&look.font);
         Scene {
+            font: if font == 0 {
+                platform::font().into()
+            } else {
+                self.fonts.row_data(font).unwrap_or_default()
+            },
             dock: settings.dock.enabled,
             icon: layout.icon as f32,
             cell: layout.cell as f32,
@@ -144,7 +176,7 @@ impl View {
     }
 }
 
-fn build(page: &'static Page, rows: &mut Vec<Shown>) -> PageView {
+fn build(page: &'static Page, rows: &mut Vec<Shown>, fonts: &Rc<VecModel<SharedString>>) -> PageView {
     let groups = page.groups.iter().map(|group| {
         let model = Rc::new(VecModel::<RowView>::default());
         for (place, row) in group.iter().enumerate() {
@@ -168,6 +200,10 @@ fn build(page: &'static Page, rows: &mut Vec<Shown>) -> PageView {
                     let names = choices.iter().map(|(_, name)| (*name).into());
                     view.options = ModelRc::new(names.collect::<VecModel<_>>());
                     Kind::Choice
+                }
+                RowKind::Font => {
+                    view.options = fonts.clone().into();
+                    Kind::Font
                 }
                 RowKind::Items => Kind::Items,
                 RowKind::Color => Kind::Color,

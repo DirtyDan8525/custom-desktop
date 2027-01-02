@@ -1,11 +1,11 @@
-import { Palette, ScrollView, LineEdit } from "std-widgets.slint";
+import { ComboBox, Palette, ScrollView, LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ArrowButton, Button, Chip, Chips, Label, Press, Segments, Slider, Switch } from "controls.slint";
 import { Preview, Scene } from "preview.slint";
 
 export { Theme, Palette }
 
-export enum Kind { toggle, number, choice, items, color }
+export enum Kind { toggle, number, choice, items, color, font }
 
 export struct RowView {
     key: string,
@@ -88,6 +88,16 @@ component Row inherits VerticalLayout {
                 options: root.item.options;
                 index: root.item.number;
                 picked(i) => { Actions.choose(root.item.key, i); }
+            }
+            if root.item.kind == Kind.font: ComboBox {
+                width: 232px;
+                accessible-label: root.item.title;
+                model: root.item.options;
+                // It changes its own index, which would end a normal binding.
+                private property <int> now: root.item.number;
+                init => { self.current-index = self.now; }
+                changed now => { self.current-index = self.now; }
+                selected => { Actions.choose(root.item.key, self.current-index); }
             }
             if root.item.kind == Kind.color: Segments {
                 name: root.item.title;

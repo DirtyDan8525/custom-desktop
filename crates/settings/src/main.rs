@@ -66,7 +66,7 @@ fn run(paths: &Paths) -> Result<(), slint::PlatformError> {
     }));
     connect(&window, &state);
     show(&window, &state);
-    load_wallpaper(&window, &state);
+    load_slowly(&window, &state);
 
     // Only possible with a graphics card: otherwise the window has no see-through parts.
     let weak = window.as_weak();
@@ -109,8 +109,8 @@ fn save(state: &Shared) {
     }
 }
 
-/// Reading and blurring a picture takes a moment, so the window does not wait for it.
-fn load_wallpaper(window: &SettingsWindow, state: &Shared) {
+/// Looking for fonts and blurring the wallpaper takes a moment, so the window does not wait for it.
+fn load_slowly(window: &SettingsWindow, state: &Shared) {
     thread_local! {
         static STATE: RefCell<Option<Shared>> = const { RefCell::new(None) };
     }
@@ -119,11 +119,13 @@ fn load_wallpaper(window: &SettingsWindow, state: &Shared) {
     std::thread::spawn(move || {
         let found = platform::wallpaper().and_then(|path| preview::Wallpaper::load(&path));
         let wallpaper = found.unwrap_or_else(preview::Wallpaper::plain);
+        let fonts = platform::fonts();
         let _ = weak.upgrade_in_event_loop(move |window| {
             window.set_sharp(view::picture(&wallpaper.sharp));
             window.set_blurred(view::picture(&wallpaper.blurred));
             if let Some(state) = STATE.take() {
                 state.borrow_mut().view.wallpaper = wallpaper.color;
+                state.borrow().view.set_fonts(fonts);
                 show(&window, &state);
             }
         });
@@ -179,12 +181,17 @@ fn connect(window: &SettingsWindow, state: &Shared) {
     let on = act.clone();
     actions.on_choose(move |key, index| {
         let row = PAGES.iter().flat_map(|page| page.rows()).find(|row| key == row.key);
-        if let Some(rows::Kind::Choice(choices)) = row.map(|row| &row.kind) {
-            on(&|state| {
+        on(&|state| {
+            let value = match row.map(|row| &row.kind) {
+                Some(rows::Kind::Choice(choices)) => Some(choices[index as usize].0.to_string()),
+                Some(rows::Kind::Font) => state.view.font(index as usize),
+                _ => None,
+            };
+            if let Some(value) = value {
                 state.store.separate();
-                state.store.set(&key, choices[index as usize].0.into(), false);
-            });
-        }
+                state.store.set(&key, value.into(), false);
+            }
+        });
     });
 
     let set_items = |state: &mut State, key: &str, names: Vec<&str>| {
