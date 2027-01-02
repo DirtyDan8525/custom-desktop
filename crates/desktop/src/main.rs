@@ -36,6 +36,10 @@ mod report;
 #[cfg(windows)]
 mod sample;
 #[cfg(windows)]
+mod start;
+#[cfg(windows)]
+mod start_view;
+#[cfg(windows)]
 mod studio;
 #[cfg(windows)]
 mod tray;

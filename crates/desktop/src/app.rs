@@ -15,12 +15,13 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, KillTimer,
     MSG, PBT_POWERSETTINGCHANGE, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SPI_SETDESKWALLPAPER, SW_SHOWNORMAL, SetTimer, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_POPUP,
+    SPI_SETDESKWALLPAPER, SW_SHOWNORMAL, SetTimer, TranslateMessage, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_LBUTTONUP, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
+use crate::dock::Pinned;
 use crate::tray::{self, Choice};
 use crate::{apps, dock, fullscreen, glass, notch, report, studio};
 
@@ -158,6 +159,8 @@ fn message_loop(paths: Paths) -> windows::core::Result<()> {
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            // Makes letters out of keys, for the search field.
+            let _ = TranslateMessage(&message);
             DispatchMessageW(&message);
         }
         fullscreen::stop();
@@ -183,12 +186,15 @@ fn import_pins(mut settings: Settings, broken: bool, paths: &Paths) -> Settings 
     settings
 }
 
-fn save_pins(pins: Vec<String>) {
+fn save_pins(pins: Vec<String>, whose: Pinned) {
     let saved = STATE.with_borrow(|state| {
         let state = state.as_ref()?;
         // Start from the file, not from memory, in case it was just edited by hand.
         let mut settings = Settings::load(&state.paths.settings()).ok()?;
-        settings.dock.pinned = pins;
+        match whose {
+            Pinned::Dock => settings.dock.pinned = pins,
+            Pinned::Start => settings.start.pinned = pins,
+        }
         settings.save(&state.paths.settings()).ok()
     });
     if saved.is_none() {
@@ -202,11 +208,11 @@ fn apply(settings: &Settings) {
     glass::set_look(&settings.look);
     glass::decide();
     match (settings.dock.enabled, dock::is_open()) {
-        (true, true) => dock::apply(&settings.dock),
+        (true, true) => dock::apply(&settings.dock, &settings.start),
         (false, true) => dock::close(),
         (true, false) => {
             let opened = unsafe { GetModuleHandleW(None) }
-                .and_then(|module| dock::open(module.into(), &settings.dock, save_pins));
+                .and_then(|module| dock::open(module.into(), &settings.dock, &settings.start, save_pins));
             if let Err(error) = opened {
                 log::error!("could not open the dock: {error}");
             }

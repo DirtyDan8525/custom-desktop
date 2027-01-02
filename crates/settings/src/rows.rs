@@ -122,6 +122,22 @@ pub const PAGES: &[Page] = &[
             &[row("look.font", "Font", "For the text in the dock and the notch", Font)],
         ],
     },
+    Page {
+        id: "start",
+        title: "Start menu",
+        groups: &[
+            &[
+                row("start.button", "Show the button", "At the left end of the dock", Toggle),
+                row(
+                    "start.windows_key",
+                    "Open with the Windows key",
+                    "Shortcuts with the Windows key keep working",
+                    Toggle,
+                ),
+            ],
+            &[row("start.show_pinned", "Show pinned apps", "Turning this off does not forget them", Toggle)],
+        ],
+    },
 ];
 
 /// The names in the settings file and in the window.

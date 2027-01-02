@@ -82,7 +82,7 @@ component Glass inherits Rectangle {
 }
 
 // A small desktop in real size. Each page looks at its own part of it: the dock is at the bottom,
-// the notch at the top, and the last page sees both.
+// the notch at the top, and the page about the glass sees both.
 export component Preview inherits Rectangle {
     in property <Scene> scene;
     in property <image> sharp;
@@ -92,9 +92,9 @@ export component Preview inherits Rectangle {
     in property <string> date;
 
     private property <length> screen: page == 2 ? self.height : 430px;
-    private property <length> camera: page == 0 ? self.height - screen : 0px;
+    private property <length> camera: page == 0 || page == 3 ? self.height - screen : 0px;
     private property <length> paper-height: self.width * 860 / 1280;
-    private property <length> paper-y: page == 0 ? self.height - paper-height : page == 1 ? 0px : (self.height - paper-height) / 2;
+    private property <length> paper-y: page == 0 || page == 3 ? self.height - paper-height : page == 1 ? 0px : (self.height - paper-height) / 2;
     animate screen, camera, paper-y { duration: 420ms; easing: cubic-bezier(0.3, 0, 0.1, 1); }
     // The biggest dock and notch do not both fit.
     private property <float> zoom: page == 2 ? min(1, (self.height - 20px) / (scene.edge * 2 + scene.cell + scene.gap + scene.notch-height)) : 1;

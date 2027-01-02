@@ -117,6 +117,11 @@ pub fn decide() -> bool {
     before.map(|(blur, _)| blur) != Some(blur)
 }
 
+/// Whether what is behind the glass is blurred right now.
+pub fn is_blurred() -> bool {
+    BLUR.get().is_some_and(|(blur, _)| blur)
+}
+
 fn allow_blur(window: HWND, on: bool) {
     let on = BOOL::from(on);
     let _ = unsafe { DwmSetWindowAttribute(window, DWMWA_USE_HOSTBACKDROPBRUSH, (&raw const on).cast(), 4) };
@@ -127,6 +132,8 @@ pub struct Glass {
     pub inside: ContainerVisual,
     window: HWND,
     hanging: bool,
+    /// The part of the window that the glass may use.
+    stage: ContainerVisual,
     studio: Rc<Studio>,
     body: ContainerVisual,
     shape: CompositionRoundedRectangleGeometry,
@@ -144,7 +151,7 @@ impl Drop for Glass {
 
 impl Glass {
     /// Stays in the middle of the window, from left to right. `hanging` glass is attached to the top
-    /// edge, so only its bottom corners are round.
+    /// edge, so only its bottom corners are round. Any other stands at the bottom and grows upward.
     pub fn new(studio: Rc<Studio>, window: HWND, hanging: bool) -> Result<Self> {
         let compositor = &studio.compositor;
         allow_blur(window, true);
@@ -155,12 +162,17 @@ impl Glass {
         root.SetRelativeSizeAdjustment(whole)?;
         target.SetRoot(&root)?;
 
+        let stage = compositor.CreateContainerVisual()?;
+        stage.SetRelativeSizeAdjustment(whole)?;
+        root.Children()?.InsertAtTop(&stage)?;
+
+        let end = if hanging { 0.0 } else { 1.0 };
         let body = compositor.CreateContainerVisual()?;
-        body.SetAnchorPoint(Vector2 { x: 0.5, y: 0.0 })?;
-        body.SetRelativeOffsetAdjustment(Vector3 { x: 0.5, y: 0.0, z: 0.0 })?;
+        body.SetAnchorPoint(Vector2 { x: 0.5, y: end })?;
+        body.SetRelativeOffsetAdjustment(Vector3 { x: 0.5, y: end, z: 0.0 })?;
         let shape = compositor.CreateRoundedRectangleGeometry()?;
         body.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
-        root.Children()?.InsertAtTop(&body)?;
+        stage.Children()?.InsertAtTop(&body)?;
 
         let backdrop = compositor.CreateSpriteVisual()?;
         backdrop.SetRelativeSizeAdjustment(whole)?;
@@ -176,7 +188,7 @@ impl Glass {
         layers.InsertAtTop(&inside)?;
 
         decide();
-        Ok(Self { inside, body, shape, backdrop, tint, target, studio, window, hanging })
+        Ok(Self { inside, stage, body, shape, backdrop, tint, target, studio, window, hanging })
     }
 
     /// Asks Windows for the blur from the start. On some computers it comes out black until this
@@ -189,7 +201,7 @@ impl Glass {
     /// `darker` adds some black, from 0 to 1, for small text that must stay readable.
     pub fn color(&self, darker: f32) -> Result<()> {
         let (color, strength) = (COLOR.get(), LOOK.with_borrow(|look| look.glass_strength));
-        let blur = BLUR.get().is_some_and(|(blur, _)| blur);
+        let blur = is_blurred();
         if blur {
             self.backdrop.SetBrush(&self.studio.compositor.CreateHostBackdropBrush()?)?;
         } else {
@@ -207,6 +219,11 @@ impl Glass {
             G: part(color.g),
             B: part(color.b),
         })
+    }
+
+    /// Leaves this much of the window free below the glass.
+    pub fn stand(&self, gap: f32) -> Result<()> {
+        self.stage.SetSize(Vector2 { x: 0.0, y: -gap })
     }
 
     /// Flows into a new size.

@@ -13,6 +13,7 @@ use windows_numerics::{Vector2, Vector3};
 
 use crate::apps;
 use crate::glass::Glass;
+use crate::start_view::Button;
 use crate::studio::{self, Studio, white};
 
 const HOVER: f32 = 1.14;
@@ -54,7 +55,14 @@ pub struct DockView {
     divider: Option<Visual>,
     /// The icon size and everything that depends on it.
     sizes: (i32, i32, i32, i32),
+    /// Of the dock itself.
     shape: (i32, i32),
+    /// Of the glass, which is bigger while the Start menu is open.
+    outline: (i32, i32),
+    grown: Option<(i32, i32)>,
+    start: Option<Button>,
+    /// Everything in the dock lies on this. It stays at the bottom when the glass grows.
+    shelf: ContainerVisual,
     /// Which graphics device the icons were drawn with.
     generation: u32,
     glass: Glass,
@@ -67,6 +75,10 @@ impl DockView {
         let glass = Glass::new(studio.clone(), window, false)?;
         // As if lit from above, and following the round corners.
         glass.rim(&[(0.0, 92), (0.35, 34), (1.0, 20)])?;
+        let shelf = studio.compositor.CreateContainerVisual()?;
+        shelf.SetAnchorPoint(Vector2 { x: 0.5, y: 1.0 })?;
+        shelf.SetRelativeOffsetAdjustment(Vector3 { x: 0.5, y: 1.0, z: 0.0 })?;
+        glass.inside.Children()?.InsertAtTop(&shelf)?;
         Ok(Self {
             pictures: HashMap::new(),
             cells: Vec::new(),
@@ -76,6 +88,10 @@ impl DockView {
             divider: None,
             sizes: (0, 0, 0, 0),
             shape: (0, 0),
+            outline: (0, 0),
+            grown: None,
+            start: None,
+            shelf,
             generation: studio.generation(),
             glass,
             studio,
@@ -90,7 +106,8 @@ impl DockView {
         self.leaving.clear();
         self.active = None;
         self.shape = (0, 0);
-        let children = self.glass.inside.Children()?;
+        self.start = None;
+        let children = self.shelf.Children()?;
         children.RemoveAll()?;
 
         let (cell, edge, height) = (layout.cell as f32, layout.edge as f32, layout.height() as f32);
@@ -109,12 +126,21 @@ impl DockView {
         }
         self.highlight = Some((behind, below));
         self.divider = Some(line);
+        if layout.has_start() {
+            let button = Button::new(studio.clone(), layout)?;
+            button.light_up(self.grown.is_some());
+            children.InsertAtTop(button.visual())?;
+            self.start = Some(button);
+        }
         Ok(())
     }
 
     pub fn draw(&mut self, items: &[Item], layout: &Layout) -> Result<()> {
         let sizes = (layout.icon, layout.cell, layout.edge, layout.radius);
-        if self.sizes != sizes || self.generation != self.studio.generation() {
+        if self.sizes != sizes
+            || self.start.is_some() != layout.has_start()
+            || self.generation != self.studio.generation()
+        {
             self.sizes = sizes;
             self.generation = self.studio.generation();
             self.start_over(layout)?;
@@ -123,11 +149,16 @@ impl DockView {
         let flow = if first { AT_ONCE } else { FLOW };
         self.load_pictures(items, layout)?;
         self.glass.color(0.0)?;
+        self.glass.stand(layout.gap as f32)?;
         let shape = (layout.width(), layout.height());
         if self.shape != shape {
             self.shape = shape;
-            self.glass.flow(shape.0 as f32, shape.1 as f32, layout.radius as f32, flow)?;
+            let size = Vector2 { x: shape.0 as f32, y: shape.1 as f32 };
+            self.studio.glide(&self.shelf.cast()?, "Size", size, flow)?;
+            // Also for new corners.
+            self.outline = (0, 0);
         }
+        self.flow(flow)?;
 
         let keys: Vec<&str> = self.cells.iter().map(|cell| cell.key.as_str()).collect();
         let before = same_as_before(&keys, items.iter().map(Item::key));
@@ -164,6 +195,43 @@ impl DockView {
             self.studio.fade(line, strength, AT_ONCE, QUICK)?;
         }
         Ok(())
+    }
+
+    fn flow(&mut self, time: Duration) -> Result<()> {
+        let outline = self.grown.unwrap_or(self.shape);
+        if self.outline == outline {
+            return Ok(());
+        }
+        self.outline = outline;
+        self.glass.flow(outline.0 as f32, outline.1 as f32, self.sizes.3 as f32, time)
+    }
+
+    /// What the Start menu lies on.
+    pub fn inside(&self) -> &ContainerVisual {
+        &self.glass.inside
+    }
+
+    /// The glass grows to this size for the Start menu, or back to the dock with `None`.
+    pub fn grow(&mut self, size: Option<(i32, i32)>) {
+        self.grown = size;
+        if let Some(button) = &self.start {
+            button.light_up(size.is_some());
+        }
+        if let Err(error) = self.flow(FLOW) {
+            log::error!("could not change the size of the dock: {error}");
+        }
+    }
+
+    pub fn hover_start(&self, on: bool) {
+        if let Some(button) = &self.start {
+            button.size(if on { HOVER } else { 1.0 });
+        }
+    }
+
+    pub fn press_start(&self) {
+        if let Some(button) = &self.start {
+            button.size(PRESSED);
+        }
     }
 
     fn load_pictures(&mut self, items: &[Item], layout: &Layout) -> Result<()> {
@@ -221,7 +289,7 @@ impl DockView {
         root.Children()?.InsertAtTop(&icon)?;
         root.Children()?.InsertAtTop(&dot)?;
 
-        let children = self.glass.inside.Children()?;
+        let children = self.shelf.Children()?;
         match &self.highlight {
             // Between what is behind the active app and what is below it.
             Some((_, below)) => children.InsertBelow(&root, below)?,
@@ -273,7 +341,7 @@ impl DockView {
 
     /// Call when nothing moves any more.
     pub fn settled(&mut self) {
-        if let Ok(children) = self.glass.inside.Children() {
+        if let Ok(children) = self.shelf.Children() {
             for gone in self.leaving.drain(..) {
                 let _ = children.Remove(&gone);
             }
