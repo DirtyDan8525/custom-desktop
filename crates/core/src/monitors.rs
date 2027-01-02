@@ -49,23 +49,15 @@ impl Monitor {
     }
 }
 
-/// A monitor in the settings file, which may be switched off right now.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Wish {
-    /// Is enough when you type this yourself. Part of the name will do.
-    pub name: String,
-    pub id: String,
-}
-
-/// Which monitors to use, best first. Monitors that are not listed come after those.
+/// Which monitors to use, best first, by their name or id. Part of the name will do. Monitors that
+/// are not listed come after those, and listed ones may be switched off.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Order {
     /// Empty starts with the main monitor.
-    pub dock: Vec<Wish>,
+    pub dock: Vec<String>,
     /// Empty starts with a monitor above or beside the main one.
-    pub notch: Vec<Wish>,
+    pub notch: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,36 +71,49 @@ pub fn model(id: &str) -> Option<&str> {
     id.split('#').nth(1).filter(|model| !model.is_empty())
 }
 
-impl Order {
-    pub fn wishes(&self, part: Part) -> &[Wish] {
-        match part {
-            Part::Dock => &self.dock,
-            Part::Notch => &self.notch,
-        }
-    }
+/// What to write in the settings file for this monitor: its name, unless another one has the same.
+pub fn label<'a>(monitor: &'a Monitor, all: &[Monitor]) -> &'a str {
+    let same = all.iter().filter(|other| other.name.eq_ignore_ascii_case(&monitor.name)).count();
+    if monitor.name.is_empty() || same > 1 { &monitor.id } else { &monitor.name }
+}
 
+impl Order {
     /// Every monitor that is there, best first.
     pub fn sort<'a>(&self, part: Part, monitors: &'a [Monitor]) -> Vec<&'a Monitor> {
-        let wishes = self.wishes(part);
+        let (found, left) = self.find(part, monitors);
+        found.into_iter().flatten().chain(left).collect()
+    }
+
+    /// The monitor for each entry, and then those that are not listed.
+    pub fn find<'a>(
+        &self,
+        part: Part,
+        monitors: &'a [Monitor],
+    ) -> (Vec<Option<&'a Monitor>>, Vec<&'a Monitor>) {
+        let wishes = match part {
+            Part::Dock => &self.dock,
+            Part::Notch => &self.notch,
+        };
         let mut left = usual(part, monitors);
         let mut found: Vec<Option<&Monitor>> = vec![None; wishes.len()];
         // Exact matches first, so that one of two equal monitors is not mistaken for the other.
-        let ways: [fn(&Wish, &Monitor) -> bool; 3] = [
-            |wish, monitor| !wish.id.is_empty() && wish.id.eq_ignore_ascii_case(&monitor.id),
-            |wish, monitor| model(&wish.id).is_some() && model(&wish.id) == model(&monitor.id),
-            |wish, monitor| {
-                let name = wish.name.trim().to_lowercase();
-                wish.id.is_empty() && !name.is_empty() && monitor.name.to_lowercase().contains(&name)
-            },
+        let ways: [fn(&str, &Monitor) -> bool; 4] = [
+            |wish, monitor| wish.eq_ignore_ascii_case(&monitor.id),
+            |wish, monitor| wish.eq_ignore_ascii_case(&monitor.name),
+            |wish, monitor| model(wish).is_some() && model(wish) == model(&monitor.id),
+            |wish, monitor| monitor.name.to_lowercase().contains(&wish.to_lowercase()),
         ];
         for fits in ways {
             for (wish, found) in wishes.iter().zip(&mut found).filter(|(_, found)| found.is_none()) {
-                if let Some(index) = left.iter().position(|monitor| fits(wish, monitor)) {
+                let wish = wish.trim();
+                if !wish.is_empty()
+                    && let Some(index) = left.iter().position(|monitor| fits(wish, monitor))
+                {
                     *found = Some(left.remove(index));
                 }
             }
         }
-        found.into_iter().flatten().chain(left).collect()
+        (found, left)
     }
 }
 
@@ -446,28 +451,28 @@ mod tests {
 
     #[test]
     fn a_chosen_order_survives_numbers_sockets_and_missing_monitors() {
-        let wish = |name: &str, id: &str| Wish { name: name.into(), id: id.into() };
-        let order = Order {
-            dock: vec![wish("", SAMSUNG), wish("gone", r"\\?\DISPLAY#DEL0001#1#{g}"), wish("", ACER)],
-            notch: vec![wish("ultragear", "")],
+        let order = |dock: &[&str]| Order {
+            dock: dock.iter().map(|wish| wish.to_string()).collect(),
+            notch: vec!["ultragear".into()],
         };
+        let chosen = order(&["samsung", r"\\?\DISPLAY#DEL0001#1#{g}", "", ACER]);
         let mut monitors = three();
-        assert_eq!(ids(&order, Part::Dock, &monitors), [SAMSUNG, ACER, LG]);
-        assert_eq!(ids(&order, Part::Notch, &monitors)[0], LG);
+        assert_eq!(ids(&chosen, Part::Dock, &monitors), [SAMSUNG, ACER, LG]);
+        assert_eq!(ids(&chosen, Part::Notch, &monitors)[0], LG);
         // In another socket it has another id, but it is still the only one of its model.
         monitors[0].id = r"\\?\DISPLAY#SAM0001#9&9&0&UID7#{g}".into();
-        assert_eq!(ids(&order, Part::Dock, &monitors)[0], monitors[0].id);
+        assert_eq!(ids(&order(&[SAMSUNG]), Part::Dock, &monitors)[0], monitors[0].id);
         // Two of the same model: the exact one wins, wherever it is in the list.
         let twin = r"\\?\DISPLAY#SAM0001#9&9&0&UID8#{g}";
-        let order = Order { dock: vec![wish("", twin), wish("", SAMSUNG)], ..Order::default() };
-        let both = [monitors[0].clone(), monitor(SAMSUNG, "", [5000, 0, 6000, 900], false)];
-        assert_eq!(ids(&order, Part::Dock, &both), [both[0].id.as_str(), SAMSUNG]);
+        let both = [monitors[0].clone(), monitor(SAMSUNG, "Samsung", [5000, 0, 6000, 900], false)];
+        assert_eq!(ids(&order(&[twin, SAMSUNG]), Part::Dock, &both), [both[0].id.as_str(), SAMSUNG]);
+        assert_eq!((label(&both[1], &both), label(&monitors[1], &monitors)), (SAMSUNG, "Acer"));
     }
 
     #[test]
     fn a_new_order_counts_at_once() {
         let mut desk = Desk::new(three());
-        desk.order.dock = vec![Wish { name: "samsung".into(), id: String::new() }];
+        desk.order.dock = vec!["samsung".into()];
         assert!(desk.homes.look(desk.now, true, &desk.order, &desk.monitors, &[]));
         assert_eq!(desk.at().0, Some(SAMSUNG));
     }

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::monitors;
 use crate::notch_style::NotchStyle;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -19,6 +20,8 @@ pub struct Settings {
     pub dock: Dock,
     pub start: Start,
     pub notch: NotchStyle,
+    /// Which monitors they go to, best first.
+    pub monitors: monitors::Order,
 }
 
 /// Shared by everything we draw, so the dock, notch and widgets always match.
@@ -78,6 +81,7 @@ impl Default for Settings {
             dock: Dock::default(),
             start: Start::default(),
             notch: NotchStyle::default(),
+            monitors: monitors::Order::default(),
         }
     }
 }
