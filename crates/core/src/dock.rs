@@ -211,6 +211,10 @@ impl Layout {
         Self { start: self.cell, ..self }
     }
 
+    pub fn has_start(&self) -> bool {
+        self.start > 0
+    }
+
     /// Whether the Start button is at this place.
     pub fn hits_start(&self, x: i32, y: i32) -> bool {
         (self.edge..self.edge + self.start).contains(&x) && (0..self.height()).contains(&y)

@@ -38,6 +38,8 @@ pub enum Style {
     Normal,
     /// Second lines and numbers.
     Small,
+    /// What is typed into the Start menu.
+    Search,
     /// Icons from Windows' own icon font, in this size.
     Icon(u8),
 }
@@ -120,6 +122,7 @@ impl Fonts {
             Style::Strong | Style::Clock => (text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0),
             Style::Normal => (text, DWRITE_FONT_WEIGHT_NORMAL, 12.5),
             Style::Small => (small, DWRITE_FONT_WEIGHT_NORMAL, 11.5),
+            Style::Search => (text, DWRITE_FONT_WEIGHT_NORMAL, 19.0),
             Style::Icon(size) => (&self.icons, DWRITE_FONT_WEIGHT_NORMAL, size.into()),
         };
         let format = unsafe {

@@ -1,6 +1,7 @@
 //! The Start menu: it grows out of the dock, in the same window and on the same glass. What is in it
 //! and what the keys do is decided in `cd_core::start`. Here it gets its keys, icons and apps.
 
+use std::cell::Cell;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -20,6 +21,7 @@ use cd_win::installed;
 use cd_win::start_key::StartKey;
 use windows::UI::Composition::ContainerVisual;
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::Storage::EnhancedStorage::PKEY_Link_TargetParsingPath;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::DataExchange::{
@@ -27,6 +29,7 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
     VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP, VK_V, VK_X,
@@ -36,10 +39,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GetCaretBlinkTime, GetCursorPos, GetForegroundWindow, IDC_IBEAM,
-    IsWindow, KillTimer, LoadCursorW, PostMessageW, SW_SHOWNORMAL, ScreenToClient, SetCursor,
-    SetForegroundWindow, SetTimer, WA_INACTIVE, WHEEL_DELTA, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE,
-    WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSELEAVE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER,
+    IsWindow, KillTimer, LoadCursorW, PostMessageW, SW_SHOWNORMAL, SetCursor, SetForegroundWindow, SetTimer,
+    WA_INACTIVE, WHEEL_DELTA, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_TIMER,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -51,10 +54,8 @@ use crate::{dock, studio};
 const FOUND: u32 = WM_APP + 20;
 /// The Windows key was pressed alone.
 const WINDOWS_KEY: u32 = WM_APP + 21;
-/// Close, from somewhere that cannot do it right away.
-pub const CLOSE: u32 = WM_APP + 22;
 /// An app was started. The typing goes back to the window before, unless the app already took it.
-const GIVE_BACK: u32 = WM_APP + 23;
+const GIVE_BACK: u32 = WM_APP + 22;
 const BLINK_TIMER: usize = 20;
 const MOST_RESULTS: usize = 24;
 /// Opening should feel instant.
@@ -153,7 +154,8 @@ pub struct Menu {
     before: HWND,
     key: Option<StartKey>,
     /// Between the left edges of the window and of the menu.
-    pub shift: i32,
+    pub shift: Cell<i32>,
+    open_size: (i32, i32),
     mouse: (i32, i32),
     /// Selecting text with the mouse.
     dragging: bool,
@@ -183,7 +185,8 @@ impl Menu {
             generation: 0,
             before: HWND::default(),
             key: None,
-            shift: 0,
+            shift: Cell::new(0),
+            open_size: (0, 0),
             mouse: (0, 0),
             dragging: false,
             clicked: None,
@@ -222,10 +225,7 @@ impl Menu {
 
     /// The size of the whole menu, from before it opens until it has closed.
     pub fn size(&self) -> Option<(i32, i32)> {
-        let around = self.around.filter(|_| self.view.is_some())?;
-        // While closing, the window keeps the size it had.
-        let frame = self.panel.as_ref().map_or_else(|| Frame::new(&around, |_| i32::MAX / 4), |p| *p.frame());
-        Some((frame.open.width, frame.open.height))
+        self.view.is_some().then_some(self.open_size)
     }
 
     fn home(&self) -> Home {
@@ -236,7 +236,8 @@ impl Menu {
     pub fn show(&mut self, around: Around, glass: &ContainerVisual) -> Result<()> {
         let studio = studio::get()?;
         let again = self.is_open();
-        if again && self.around == Some(around) && self.generation == studio.generation() {
+        let fits = self.view.as_ref().zip(self.panel.as_ref()).is_some_and(|(v, p)| v.frame() == p.frame());
+        if again && fits && self.around == Some(around) && self.generation == studio.generation() {
             return Ok(());
         }
         self.icons.check(&studio);
@@ -252,6 +253,7 @@ impl Menu {
         }
         let Some(panel) = &self.panel else { return Ok(()) };
         self.view = None;
+        self.open_size = (panel.frame().open.width, panel.frame().open.height);
         let view = StartView::new(studio, glass, *panel.frame(), around.scale);
         self.view = Some(view.inspect_err(|_| self.panel = None)?);
         self.draw_all(true);
@@ -274,10 +276,19 @@ impl Menu {
         std::mem::take(&mut self.before)
     }
 
-    /// Nothing moves any more.
-    pub fn settled(&mut self) {
-        if !self.is_open() && self.view.take().is_some() {
+    /// Nothing moves any more. Returns whether the window can be small again.
+    pub fn settled(&mut self) -> bool {
+        let over = !self.is_open() && self.view.take().is_some();
+        if over {
             self.icons.tidy(self.home_icon());
+        }
+        over
+    }
+
+    /// Where the closed menu would open.
+    pub fn place(&mut self, around: Around) {
+        if self.around != Some(around) {
+            self.prepare(around);
         }
     }
 
@@ -287,7 +298,7 @@ impl Menu {
     }
 
     /// Reads the icons of the first page before anybody opens the menu.
-    pub fn prepare(&mut self, around: Around) {
+    fn prepare(&mut self, around: Around) {
         if self.is_open() {
             return;
         }
@@ -436,9 +447,9 @@ impl Menu {
         }
         let (Some(panel), Some(view)) = (&mut self.panel, &self.view) else { return Effect::Nothing };
         let at = view.letter_at(panel.field(), x);
-        let twice = self.clicked.is_some_and(|(when, where_)| {
-            where_ == at && when.elapsed() < Duration::from_millis(450)
-        });
+        let twice = self
+            .clicked
+            .is_some_and(|(when, where_)| where_ == at && when.elapsed() < Duration::from_millis(450));
         self.clicked = (!twice).then(|| (Instant::now(), at));
         if twice {
             return panel.double_click_text(at);
@@ -484,7 +495,14 @@ pub fn open(window: HWND) {
         log::warn!("Windows did not give the Start menu the keyboard");
     }
     let took = began.elapsed();
+    let mut mouse = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut mouse);
+        let _ = ScreenToClient(window, &mut mouse);
+    }
     with(|menu| {
+        // Windows reports the mouse again although it lies still.
+        menu.mouse = (mouse.x - menu.shift.get(), mouse.y);
         menu.before = if before == window { HWND::default() } else { before };
         if !std::mem::replace(&mut menu.timed, true) || took > SLOW {
             log::info!("Start menu opened in {:.1} ms", took.as_secs_f64() * 1000.0);
@@ -751,14 +769,12 @@ pub fn message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Op
     match message {
         FOUND => {
             with(Menu::take_found);
+            // There may be more rows now.
+            dock::menu_changed();
             return done;
         }
         WINDOWS_KEY => {
             toggle(window);
-            return done;
-        }
-        CLOSE => {
-            close(window, true);
             return done;
         }
         GIVE_BACK => {
@@ -778,7 +794,7 @@ pub fn message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Op
         }
         _ => {}
     }
-    let shift = with(|menu| menu.is_open().then_some(menu.shift)).flatten()?;
+    let shift = with(|menu| menu.is_open().then(|| menu.shift.get())).flatten()?;
     let place = (i32::from(lparam.0 as i16) - shift, i32::from((lparam.0 >> 16) as i16));
     let hit = || with(|menu| menu.hit(place)).unwrap_or(Hit::Outside);
     match message {
@@ -853,11 +869,11 @@ pub fn message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Op
                 let panel = menu.panel.as_ref()?;
                 let index = panel.chosen()?;
                 let rect = panel.item_rect(index);
-                Some((index, rect.x + rect.width / 2 + menu.shift, rect.y + rect.height / 2))
+                Some((index, rect.x + rect.width / 2 + menu.shift.get(), rect.y + rect.height / 2))
             });
             if let Some((index, x, y)) = chosen.flatten() {
                 let mut place = POINT { x, y };
-                let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(window, &mut place) };
+                let _ = unsafe { ClientToScreen(window, &mut place) };
                 item_menu(window, index, Some(place));
             }
         }

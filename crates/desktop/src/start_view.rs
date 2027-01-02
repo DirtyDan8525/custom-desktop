@@ -252,6 +252,10 @@ impl StartView {
         })
     }
 
+    pub fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
     pub fn appear(&self, at_once: bool) -> Result<()> {
         if at_once {
             return self.root.SetOpacity(1.0);
@@ -285,7 +289,13 @@ impl StartView {
             (self.frame.search.width as f32 / self.scale, self.frame.search.height as f32 / self.scale);
         self.studio.paint(&self.search, self.scale, |pen| {
             pen.fill(&Rect::new(0.0, 0.0, width, height), 12.0, light(0.09));
-            pen.text(MAGNIFIER, Style::Icon(17), Side::Middle, &Rect::new(4.0, 0.0, 40.0, height), light(0.75))?;
+            pen.text(
+                MAGNIFIER,
+                Style::Icon(17),
+                Side::Middle,
+                &Rect::new(4.0, 0.0, 40.0, height),
+                light(0.75),
+            )?;
             let power = Rect::new(width - height, 0.0, height, height);
             pen.text(POWER, Style::Icon(16), Side::Middle, &power, light(0.75))?;
             let place = Rect::new(TEXT_LEFT, 0.0, room, height);
@@ -526,7 +536,13 @@ fn draw_results(pen: &Pen<'_>, panel: &Panel, unit: impl Fn(Place) -> Rect) -> R
     for (index, Item { name, kind, .. }) in panel.items().iter().enumerate() {
         let Rect { x, y, width, height } = unit(panel.item_rect(index));
         let what = if *kind == Kind::Setting { "Settings" } else { "App" };
-        pen.text(name, Style::Normal, Side::Left, &Rect::new(x + left, y, width - left - 90.0, height), light(1.0))?;
+        pen.text(
+            name,
+            Style::Normal,
+            Side::Left,
+            &Rect::new(x + left, y, width - left - 90.0, height),
+            light(1.0),
+        )?;
         let end = Rect::new(x + width - 84.0, y, 70.0, height);
         pen.text(what, Style::Small, Side::Right, &end, light(0.5))?;
     }
