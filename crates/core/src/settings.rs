@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::notch_style::NotchStyle;
+use crate::notch_style::{Item, Items, NotchStyle};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -67,7 +67,7 @@ pub struct Dock {
 }
 
 /// Goes up when a default changes that is already saved in everybody's file.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -141,14 +141,19 @@ impl Settings {
             if settings.version < 1 {
                 dock.reserve_space = false;
             }
-            if dock.icon_size == icon_size {
-                dock.icon_size = new.icon_size;
+            if settings.version < 2 {
+                if dock.icon_size == icon_size {
+                    dock.icon_size = new.icon_size;
+                }
+                if dock.corner_radius == corner_radius {
+                    dock.corner_radius = new.corner_radius;
+                }
+                if settings.notch.width == 140 {
+                    settings.notch.width = NotchStyle::default().width;
+                }
             }
-            if dock.corner_radius == corner_radius {
-                dock.corner_radius = new.corner_radius;
-            }
-            if settings.notch.width == 140 {
-                settings.notch.width = NotchStyle::default().width;
+            if settings.notch.resting == Items::new([Item::Clock]) {
+                settings.notch.resting = NotchStyle::default().resting;
             }
         }
         settings.version = VERSION.max(settings.version);
@@ -242,14 +247,17 @@ mod tests {
     #[test]
     fn sizes_from_before_the_notch_grew_are_replaced() {
         let old = "version = 1\n[dock]\nicon_size = 44\ncorner_radius = 22\nreserve_space = true\n\
-            pins_imported = true\n[notch]\nwidth = 140\n";
+            pins_imported = true\n[notch]\nwidth = 140\nresting = ['clock']\n";
         let new = Settings::parse(old).unwrap();
         assert_eq!((new.dock.icon_size, new.dock.corner_radius, new.notch.width), (36, 18, 200));
-        assert!(new.dock.reserve_space);
+        assert!(new.dock.reserve_space && new.notch.resting.contains(Item::Music));
         let own = old.replace("44", "40").replace("140", "180").replace("= 22", "= 9");
         let kept = Settings::parse(&own).unwrap();
         assert_eq!((kept.dock.icon_size, kept.dock.corner_radius, kept.notch.width), (40, 9, 180));
-        assert_eq!(Settings::parse(&old.replace("version = 1", "version = 2")).unwrap().dock.icon_size, 44);
+        let newer = |version| Settings::parse(&old.replace("version = 1", version)).unwrap();
+        assert_eq!(newer("version = 2").dock.icon_size, 44);
+        assert!(newer("version = 2").notch.resting.contains(Item::Music));
+        assert_eq!(newer("version = 3").notch.resting, Items::new([Item::Clock]));
     }
 
     #[test]

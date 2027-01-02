@@ -141,14 +141,22 @@ pub const PAGES: &[Page] = &[
 ];
 
 /// The names in the settings file and in the window.
-pub const NOTCH_ITEMS: [(&str, &str); 6] = [
+pub const NOTCH_ITEMS: [(&str, &str); 9] = [
     ("clock", "Clock"),
     ("date", "Date"),
     ("now-playing", "Song"),
     ("wifi", "Wi-Fi"),
     ("bluetooth", "Bluetooth"),
     ("volume", "Volume"),
+    ("weather", "Weather"),
+    ("music", "Music"),
+    ("battery", "Battery"),
 ];
+
+/// The first few can be everywhere. The others are only for the notch at rest.
+pub fn offered(key: &str) -> &'static [(&'static str, &'static str)] {
+    if key == "notch.resting" { &NOTCH_ITEMS } else { &NOTCH_ITEMS[..6] }
+}
 
 /// Good behind white icons, so all of them are dark.
 pub const COLORS: [(&str, &str); 8] = [

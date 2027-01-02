@@ -335,10 +335,11 @@ pub fn open_settings() {
     }
 }
 
-pub fn open_windows_settings() {
-    let page = w!("ms-settings:");
-    let opened =
-        unsafe { ShellExecuteW(None, w!("open"), page, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+/// The settings of Windows start with `ms-settings:`.
+pub fn open_windows(page: &str) {
+    let page = HSTRING::from(page);
+    let none = PCWSTR::null();
+    let opened = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(page.as_ptr()), none, none, SW_SHOWNORMAL) };
     match opened.0 as isize {
         33.. => log::info!("Windows settings opened"),
         code => log::error!("could not open the Windows settings: {code}"),

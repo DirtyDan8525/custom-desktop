@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use cd_core::{logfile, paths::Paths, tint};
-use rows::{COLORS, NOTCH_ITEMS, PAGES};
+use rows::{COLORS, NOTCH_ITEMS, PAGES, offered};
 use slint::{ComponentHandle, Timer, TimerMode};
 use store::Store;
 use view::View;
@@ -196,7 +196,7 @@ fn connect(window: &SettingsWindow, state: &Shared) {
 
     let set_items = |state: &mut State, key: &str, names: Vec<&str>| {
         state.store.separate();
-        state.store.set_items(key, &names, &NOTCH_ITEMS.map(|(name, _)| name));
+        state.store.set_items(key, &names, &offered(key).iter().map(|(name, _)| *name).collect::<Vec<_>>());
     };
     let on = act.clone();
     actions.on_chip(move |key, index| {
