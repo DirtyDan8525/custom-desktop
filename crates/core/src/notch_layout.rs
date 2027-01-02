@@ -61,7 +61,7 @@ pub enum Part {
     Wifi,
     Bluetooth,
     VolumeIcon,
-    /// Opens the settings.
+    /// Opens the settings of Windows.
     Settings,
     /// One app's volume, counted in the order `Volumes` gives them.
     AppVolume(usize),
