@@ -13,6 +13,7 @@ Nothing that stays running uses a browser engine.
 | `crates/win` | Shared Windows code |
 | `crates/core` | Settings, logs and rules. Works and is tested on any system |
 | `widgets` | The widgets. Each one is a folder with text files: see [making a widget](docs/widgets.md) |
+| `tests/layer.ps1` | Checks that [widgets stay on the desktop](docs/desktop-layer.md). Only for test machines: it restarts Explorer |
 | `tests/smoke.ps1` | Starts the real app, crashes it on purpose and checks that it recovers |
 
 ## Build

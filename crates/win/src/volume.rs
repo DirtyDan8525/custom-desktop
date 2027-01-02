@@ -64,7 +64,8 @@ impl Volumes {
         Worker::start("volumes", move |jobs, inbox| {
             let devices: IMMDeviceEnumerator =
                 unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }?;
-            let events: IMMNotificationClient = DeviceEvents(jobs.clone()).into();
+            let news = jobs.clone();
+            let events = when_speakers_change(move || news.send(Job::Device));
             unsafe { devices.RegisterEndpointNotificationCallback(&events) }?;
 
             let mut speakers = Speakers::open(&devices, &jobs);
@@ -233,7 +234,12 @@ fn set(sounds: &[Sound], app: &App, change: impl Fn(&ISimpleAudioVolume) -> Resu
 // Windows calls these from its own threads, and they must return quickly and never unsubscribe
 // from inside a call. So they only pass the news on to our thread.
 
-struct DeviceEvents(Jobs<Job>);
+/// Calls back when other speakers become the default.
+pub(crate) fn when_speakers_change(call: impl Fn() + Send + Sync + 'static) -> IMMNotificationClient {
+    DeviceEvents(Box::new(call)).into()
+}
+
+struct DeviceEvents(Box<dyn Fn() + Send + Sync>);
 implement_decl! { impl DeviceEvents as DeviceEvents_Impl: [IMMNotificationClient] }
 
 impl IMMNotificationClient_Impl for DeviceEvents_Impl {
@@ -248,7 +254,7 @@ impl IMMNotificationClient_Impl for DeviceEvents_Impl {
     }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
         if flow == eRender && role == eMultimedia {
-            self.0.send(Job::Device);
+            (self.0)();
         }
         Ok(())
     }

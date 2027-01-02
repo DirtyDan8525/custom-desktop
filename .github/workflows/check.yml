@@ -27,6 +27,11 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
+      # Uses the real services, so it can show a problem here but never fail the check.
+      - name: Live weather
+        continue-on-error: true
+        timeout-minutes: 5
+        run: cargo test -p cd-win --test live --locked -- --ignored --nocapture
       - name: Build
         run: cargo build --workspace --release --locked
       - name: Run it
@@ -46,3 +51,19 @@ jobs:
             target/release/custom-desktop-guard.exe
             target/release/custom-desktop-settings.exe
           if-no-files-found: error
+
+  layer:
+    name: Desktop layer on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The older one still has the desktop from before Windows 11 24H2.
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p cd-win --examples --locked
+      - shell: pwsh
+        run: ./tests/layer.ps1
