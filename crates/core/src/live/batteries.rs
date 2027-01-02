@@ -52,21 +52,42 @@ pub struct Entry {
     pub percent: Option<u8>,
 }
 
+/// A connected Bluetooth device.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    /// Stays the same when it connects again.
+    pub id: u128,
+    pub name: String,
+    /// The name of an icon.
+    pub kind: &'static str,
+    /// Many devices do not tell, or only some seconds after connecting.
+    pub percent: Option<u8>,
+}
+
 /// The connected devices that tell Windows their battery level, in order of name. A headset that
 /// is off keeps its last level, so what is not connected does not count.
 pub fn bluetooth(entries: &[Entry]) -> Vec<Battery> {
+    // Windows does not say whether a Bluetooth device is charging.
+    let battery = |device: Device| {
+        Some(Battery { name: device.name, kind: device.kind, percent: device.percent?, charging: false })
+    };
+    connected(entries).into_iter().filter_map(battery).collect()
+}
+
+/// All connected devices, in order of name.
+pub fn connected(entries: &[Entry]) -> Vec<Device> {
     let mut devices: BTreeMap<u128, Vec<&Entry>> = BTreeMap::new();
     for entry in entries {
         devices.entry(entry.device).or_default().push(entry);
     }
-    let battery = |mut entries: Vec<&Entry>| {
+    let device = |(id, mut entries): (u128, Vec<&Entry>)| {
         entries.sort_by_key(|entry| !entry.main);
         // The main entry knows best. Without one, any entry will do.
         let has_main = entries[0].main;
         if !entries.iter().any(|entry| entry.connected && entry.main == has_main) {
             return None;
         }
-        let percent = entries.iter().find_map(|entry| entry.percent.filter(|percent| *percent <= 100))?;
+        let percent = entries.iter().find_map(|entry| entry.percent.filter(|percent| *percent <= 100));
         let name = entries.iter().find_map(|entry| entry.name.as_deref())?;
         let name = ["Hands-Free AG", "Hands-Free", "Avrcp Transport"]
             .iter()
@@ -75,11 +96,10 @@ pub fn bluetooth(entries: &[Entry]) -> Vec<Battery> {
             .trim();
         let class = entries.iter().find_map(|entry| entry.class.and_then(kind_of_class));
         let kind = class.or_else(|| kind_of_name(name)).unwrap_or("battery");
-        // Windows does not say whether a Bluetooth device is charging.
-        Some(Battery { name: name.to_owned(), kind, percent, charging: false })
+        Some(Device { id, name: name.to_owned(), kind, percent })
     };
-    let mut found: Vec<Battery> = devices.into_values().filter_map(battery).collect();
-    found.sort_by_cached_key(|battery| battery.name.to_lowercase());
+    let mut found: Vec<Device> = devices.into_iter().filter_map(device).collect();
+    found.sort_by_cached_key(|device| device.name.to_lowercase());
     found
 }
 
@@ -152,6 +172,8 @@ mod tests {
             short,
             [("Buds", "headphones", 5), ("Travel Mouse", "mouse", 35), ("WH-1000", "headphones", 70)]
         );
+        let all: Vec<_> = connected(&entries).iter().map(|device| (device.id, device.percent)).collect();
+        assert_eq!(all, [(6, Some(5)), (5, None), (2, Some(35)), (4, None), (1, Some(70))]);
     }
 
     #[test]

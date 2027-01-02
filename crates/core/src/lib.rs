@@ -1,7 +1,10 @@
 //! Everything that does not need Windows, so it can be tested on any machine.
 
+pub mod alerts;
 pub mod autohide;
 pub mod calendar;
+pub mod clipboard;
+pub mod clocks;
 pub mod dock;
 pub mod exit;
 pub mod fetch;
@@ -13,11 +16,14 @@ pub mod notch_layout;
 pub mod notch_style;
 pub mod paths;
 pub mod picture;
+pub mod previews;
 pub mod private;
 pub mod progress;
 pub mod restart;
+pub mod saved;
 pub mod screen;
 pub mod settings;
+pub mod shelf;
 pub mod start;
 pub mod supervise;
 pub mod tint;

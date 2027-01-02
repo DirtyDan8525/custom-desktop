@@ -38,6 +38,16 @@ impl Paths {
         self.root.join("opened.txt")
     }
 
+    /// Timers, the stopwatch and reminders.
+    pub fn clocks(&self) -> PathBuf {
+        self.root.join("clocks.json")
+    }
+
+    /// Where the files on the shelf are. Never the files themselves.
+    pub fn shelf(&self) -> PathBuf {
+        self.root.join("shelf.json")
+    }
+
     pub fn log(&self, name: &str) -> PathBuf {
         self.root.join(format!("{name}.log"))
     }
