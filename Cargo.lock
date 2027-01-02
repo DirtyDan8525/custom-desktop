@@ -19,6 +19,7 @@ dependencies = [
  "cd-core",
  "log",
  "windows",
+ "windows-numerics",
 ]
 
 [[package]]
