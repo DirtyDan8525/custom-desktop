@@ -464,3 +464,6 @@ Wait-Until "Escape closes it step by step" { (Notch-High) -eq $rest }
 Wait-Until "and the keyboard goes back" { [Ui]::GetForegroundWindow() -eq $front }
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "and quits" { -not (Desktop) -and -not (Guard) }
+
+Remove-Item env:CUSTOM_DESKTOP_SAMPLE
+. "$PSScriptRoot/monitors.ps1"

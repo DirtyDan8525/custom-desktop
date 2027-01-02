@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, SetTimer, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
-use crate::{app, monitor};
+use crate::{app, monitor, sample};
 
 /// On the app's main window.
 pub const TIMER: usize = 1;
@@ -182,7 +182,10 @@ pub fn check() -> bool {
 
 /// A monitor came or went, or has other numbers now.
 pub fn screens_changed() {
-    let found = cd_win::monitors::list();
+    let mut found = cd_win::monitors::list();
+    if sample::is_split() {
+        found = sample::split(found);
+    }
     if !found.is_empty() {
         SCREENS.with_borrow_mut(|screens| screens.monitors = found);
     }

@@ -15,6 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, w};
 
+use crate::sample;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
     pub whole: RECT,
@@ -42,6 +44,9 @@ pub fn screen_at([left, top, right, bottom]: Edges) -> Option<Screen> {
         let monitor = MonitorFromPoint(middle, MONITOR_DEFAULTTONULL);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let known = GetMonitorInfoW(monitor, &mut info).as_bool();
+        if sample::is_split() {
+            (info.rcMonitor.left, info.rcMonitor.right) = (left, right);
+        }
         (known && screen::is_usable(edges(&info.rcMonitor))).then(|| Screen {
             whole: info.rcMonitor,
             free: info.rcWork,
