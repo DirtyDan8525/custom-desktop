@@ -14,7 +14,8 @@ impl Player {
     /// Windows tells programs apart by the name of their file, so each gets its own copy.
     fn start(folder: &Path, name: &str, title: &str) -> Self {
         let tests = std::env::current_exe().unwrap();
-        let example = tests.parent().unwrap().with_file_name("examples").join("player.exe");
+        let mut places = tests.ancestors().map(|folder| folder.join("examples").join("player.exe"));
+        let example = places.find(|file| file.is_file()).expect("cargo builds the examples first");
         let copy = folder.join(name);
         std::fs::copy(example, &copy).unwrap();
         Self(Command::new(copy).arg(title).spawn().unwrap())
