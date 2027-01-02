@@ -38,8 +38,8 @@ mod tests {
         let widget = [100, 100, 300, 200];
         let (left, right) = (seen([0, 0, 200, 500]), seen([200, 50, 400, 200]));
         assert!(!is_hidden(widget, &[]));
-        assert!(!is_hidden(widget, std::slice::from_ref(&left)));
-        assert!(!is_hidden(widget, &[left.clone(), seen([201, 50, 400, 200])]));
+        assert!(!is_hidden(widget, &[left]));
+        assert!(!is_hidden(widget, &[left, seen([201, 50, 400, 200])]));
         assert!(is_hidden(widget, &[left, right]));
         assert!(is_hidden(widget, &[seen([0, 0, 900, 900])]));
         assert!(!is_hidden(widget, &[seen([150, 120, 250, 180])]));
