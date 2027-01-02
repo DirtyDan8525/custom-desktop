@@ -25,8 +25,9 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIB, CF_UNICODETEXT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN,
-    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput, VK_ESCAPE,
+    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP,
+    MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
+    VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
@@ -251,10 +252,14 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, x: i32, y: i32) {
     unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
 }
 
+/// Held for a moment, like a finger does. Let go again, or it would call off the next drag too.
 fn escape() {
-    let ki = KEYBDINPUT { wVk: VK_ESCAPE, ..Default::default() };
-    let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } };
-    unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+    for flags in [KEYBD_EVENT_FLAGS(0), KEYEVENTF_KEYUP] {
+        let ki = KEYBDINPUT { wVk: VK_ESCAPE, dwFlags: flags, ..Default::default() };
+        let input = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki } };
+        unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 #[test]
@@ -286,7 +291,6 @@ fn dragging_files_with_the_mouse() {
             std::thread::sleep(Duration::from_millis(300));
             if !drop {
                 escape();
-                std::thread::sleep(Duration::from_millis(300));
             }
             mouse(MOUSEEVENTF_LEFTUP, 0, 0);
             // So a drag that never ends cannot hold up everything.
