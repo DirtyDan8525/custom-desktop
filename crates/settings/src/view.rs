@@ -150,7 +150,10 @@ impl View {
             let [red, green, blue, alpha] = preview::glass(look, self.wallpaper, darker);
             slint::Color::from_argb_u8(alpha, red, green, blue)
         };
-        let names = items(settings, "notch.resting").into_iter().map(Into::into);
+        let shown = items(settings, "notch.resting");
+        let music = shown.contains(&"music");
+        // The preview pretends that something plays.
+        let names = shown.into_iter().filter(|name| !(music && *name == "battery")).map(Into::into);
         let font = self.font_index(&look.font);
         Scene {
             font: if font == 0 {

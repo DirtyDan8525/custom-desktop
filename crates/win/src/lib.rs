@@ -4,6 +4,7 @@
 pub mod alarm;
 pub mod alerts;
 pub mod autostart;
+pub mod battery;
 pub mod bluetooth;
 pub mod clipboard;
 pub mod desktop_layer;

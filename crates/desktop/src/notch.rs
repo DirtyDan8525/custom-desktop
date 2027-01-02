@@ -7,10 +7,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use cd_core::lists::{Action, CABLE_SETTINGS, Page, Speaker};
+use cd_core::live::batteries::Battery;
 use cd_core::notch::{Notch, View};
 use cd_core::notch_layout::{Hit, Layout, Part, Rect, Tile, VolumeRow, solve};
 use cd_core::notch_style::{Item, NotchStyle};
 use cd_core::screen;
+use cd_win::battery::BatteryWatch;
 use cd_win::bluetooth::{Bluetooth, Devices};
 use cd_win::media::{Button, Media, Playing};
 use cd_win::quiet::Quiet;
@@ -64,6 +66,7 @@ struct News {
     speakers: Option<Vec<Speaker>>,
     bluetooth: Option<Devices>,
     wifi: Option<Around>,
+    battery: Option<Option<Battery>>,
 }
 
 static NEWS: Mutex<Option<News>> = Mutex::new(None);
@@ -100,6 +103,7 @@ struct Window {
     radios: Option<RadioWatch>,
     volumes: Option<Volumes>,
     speakers: Option<Speakers>,
+    battery: Option<BatteryWatch>,
     /// Only while their lists are open.
     bluetooth: Option<Bluetooth>,
     wifi: Option<Wifi>,
@@ -170,6 +174,7 @@ pub fn open(module: HINSTANCE, style: &NotchStyle) -> Result<()> {
         radios: None,
         volumes: None,
         speakers: None,
+        battery: None,
         bluetooth: None,
         wifi: None,
         _quiet: quiet.inspect_err(|_| log::info!("Windows does not tell about do not disturb")).ok(),
@@ -284,6 +289,11 @@ impl Window {
             self.volumes = None;
         } else if self.volumes.is_none() {
             self.volumes = Volumes::watch(move |now| tell(target, |news| news.volumes = Some(now))).ok();
+        }
+        if !self.style.resting.contains(Item::Battery) {
+            self.battery = None;
+        } else if self.battery.is_none() {
+            self.battery = BatteryWatch::start(move |now| tell(target, |news| news.battery = Some(now))).ok();
         }
         if !volumes {
             self.speakers = None;
@@ -525,6 +535,9 @@ impl Window {
         }
         if let Some(speakers) = news.speakers {
             self.data.speakers = speakers;
+        }
+        if let Some(battery) = news.battery {
+            self.data.battery = battery;
         }
         if let Some(devices) = news.bluetooth {
             self.data.bluetooth = devices;

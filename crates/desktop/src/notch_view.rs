@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cd_core::lists::{self, Icon, List, Page, Row, Speaker};
+use cd_core::live::batteries::Battery;
 use cd_core::notch::{Popup, View};
 use cd_core::notch_layout::{Facts, Layout, ListFacts, Part, Rect, Scroller, Tile, VolumeRow};
 use cd_win::bluetooth::Devices;
@@ -17,6 +18,7 @@ use cd_win::volume::{App, AppVolume};
 use cd_win::wifi::Around;
 use windows::UI::Composition::{CompositionDrawingSurface, ContainerVisual, SpriteVisual, Visual};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::core::{Interface, Result};
 use windows_numerics::{Vector2, Vector3};
 
@@ -44,6 +46,19 @@ const SPEECH: &str = "\u{E8BD}";
 const GEAR: &str = "\u{E713}";
 const CABLE: &str = "\u{E839}";
 const LOCK: &str = "\u{E72E}";
+const EMOJI_OF_WEATHER: [(&str, &str); 11] = [
+    ("clear-day", "\u{2600}\u{FE0F}"),
+    ("clear-night", "\u{1F319}"),
+    ("partly-cloudy-day", "\u{26C5}"),
+    ("partly-cloudy-night", "\u{2601}\u{FE0F}"),
+    ("cloudy", "\u{2601}\u{FE0F}"),
+    ("fog", "\u{1F32B}\u{FE0F}"),
+    ("drizzle", "\u{1F326}\u{FE0F}"),
+    ("rain", "\u{1F327}\u{FE0F}"),
+    ("snow", "\u{1F328}\u{FE0F}"),
+    ("sleet", "\u{1F328}\u{FE0F}"),
+    ("thunder", "\u{26C8}\u{FE0F}"),
+];
 const ARROW: &str = "\u{E76C}";
 const BACK: &str = "\u{E76B}";
 /// More than this would not fit into a picture.
@@ -59,6 +74,10 @@ pub struct Data {
     pub cover: Option<Arc<Picture>>,
     pub radios: Radios,
     pub volumes: Vec<AppVolume>,
+    /// The name of an icon from docs/widgets.md, and the temperature as text.
+    pub weather: Option<(&'static str, String)>,
+    /// Of the PC itself.
+    pub battery: Option<Battery>,
     pub speakers: Vec<Speaker>,
     /// Only kept up to date while their lists are open.
     pub bluetooth: Devices,
@@ -129,6 +148,8 @@ struct Content {
     glow: Option<Glow>,
     bar: Option<SpriteVisual>,
     list: Option<Moving>,
+    /// The bars that move with the music, and where.
+    bars: Option<(Rect, ContainerVisual)>,
 }
 
 /// The part of a list that scrolls.
@@ -191,6 +212,9 @@ impl NotchView {
             clock_width: width(&data.clock, Style::Clock),
             date_width: width(&data.date, Style::Normal),
             song_width: data.playing.as_ref().map(|playing| width(&playing.song.title.0, Style::Normal)),
+            playing: data.playing.as_ref().is_some_and(|playing| playing.playing),
+            weather_width: data.weather.as_ref().map(|(_, degrees)| width(degrees, Style::Normal)),
+            battery_width: data.battery.as_ref().map(|battery| width(&percent(battery), Style::Normal)),
             has_progress: data.playing.as_ref().is_some_and(|playing| playing.progress.is_some()),
             popup_width: match view {
                 View::Popup(Popup::Song(song)) => {
@@ -239,6 +263,7 @@ impl NotchView {
         } else {
             self.draw(kind, view, layout, data, (width as u32, height as u32))?;
             self.draw_list(view, layout, data)?;
+            self.show_bars(layout.find(Part::MusicBars).map(|hit| hit.place))?;
         }
         let shape = (width, height, layout.radius * scale);
         if shape != self.shape {
@@ -303,7 +328,7 @@ impl NotchView {
             let far = (side * 28.0 * self.scale).round();
             studio.slide(&root.cast()?, "Offset.X", Some(far), 0.0, FLOW)?;
         }
-        self.content = Some(Content { root, surface, size, glow: None, bar: None, list: None });
+        self.content = Some(Content { root, surface, size, glow: None, bar: None, list: None, bars: None });
         Ok(())
     }
 
@@ -356,6 +381,35 @@ impl NotchView {
             // It may have been lighting up something in there.
             content.glow = content.glow.take().filter(|glow| !glow.in_list);
         }
+        Ok(())
+    }
+
+    /// They only look like the music: Windows moves them by itself, which costs us nothing. They
+    /// are gone as soon as nothing plays or something else is open.
+    fn show_bars(&mut self, place: Option<Rect>) -> Result<()> {
+        const BARS: usize = 4;
+        let Some(content) = &mut self.content else { return Ok(()) };
+        if content.bars.as_ref().map(|(known, _)| *known) == place {
+            return Ok(());
+        }
+        if let Some((_, old)) = content.bars.take() {
+            content.root.Children()?.Remove(&old)?;
+        }
+        let Some(place) = place else { return Ok(()) };
+        let pixels = |size: f32| (size * self.scale).round();
+        let all = self.studio.compositor.CreateContainerVisual()?;
+        let (width, height) = (pixels(2.0).max(2.0), pixels(place.height - 2.0));
+        let step = (pixels(place.width) - width) / (BARS - 1) as f32;
+        all.SetOffset(Vector3 { x: pixels(place.x), y: pixels(place.y + 1.0), z: 0.0 })?;
+        for index in 0..BARS {
+            let bar: Visual = self.studio.shape(width, height, width / 2.0, white(235))?.cast()?;
+            bar.SetOffset(Vector3 { x: (index as f32 * step).round(), y: 0.0, z: 0.0 })?;
+            bar.SetCenterPoint(Vector3 { x: 0.0, y: height / 2.0, z: 0.0 })?;
+            self.studio.dance(&bar, index)?;
+            all.Children()?.InsertAtTop(&bar)?;
+        }
+        content.root.Children()?.InsertAtTop(&all)?;
+        content.bars = Some((place, all));
         Ok(())
     }
 
@@ -500,6 +554,28 @@ impl NotchView {
                         self.volume(pen, app, &VolumeRow::new(place))?;
                     }
                 }
+                Part::Weather => {
+                    let icon = data.weather.as_ref().map(|(icon, _)| *icon);
+                    let known = EMOJI_OF_WEATHER.iter().find(|(name, _)| Some(*name) == icon);
+                    let icon = known.map_or("", |(_, emoji)| *emoji);
+                    pen.text(icon, Style::Emoji(13), Side::Middle, place, light(1.0))?;
+                }
+                Part::Temperature => {
+                    let degrees = data.weather.as_ref().map_or("", |(_, degrees)| degrees.as_str());
+                    pen.text(degrees, Style::Normal, side, place, light(0.9))?;
+                }
+                // Drawn by `show_bars`.
+                Part::MusicBars => {}
+                Part::Battery => {
+                    if let Some(battery) = &data.battery {
+                        pen.text(&battery_icon(battery), Style::Icon(18), Side::Middle, place, light(0.9))?;
+                    }
+                }
+                Part::BatteryLevel => {
+                    if let Some(battery) = &data.battery {
+                        pen.text(&percent(battery), Style::Normal, side, place, light(0.9))?;
+                    }
+                }
                 Part::Speakers => {
                     let Some(speaker) =
                         data.speakers.iter().find(|speaker| speaker.chosen).or(data.speakers.first())
@@ -510,8 +586,7 @@ impl NotchView {
                     let icon = icon_of(speaker.kind);
                     pen.text(icon, Style::Icon(17), Side::Middle, &row.icon, light(0.9))?;
                     let name = Rect { width: row.number.x - row.name.x, ..row.name };
-                    let (title, _) = lists::split(&speaker.name.0);
-                    pen.text(title, Style::Strong, Side::Left, &name, light(0.96))?;
+                    pen.text(speaker.names().0, Style::Strong, Side::Left, &name, light(0.96))?;
                     pen.text(ARROW, Style::Icon(10), Side::Middle, &arrow(place), light(0.6))?;
                 }
                 Part::Back => pen.text(BACK, Style::Icon(13), Side::Middle, place, light(0.9))?,
@@ -630,9 +705,32 @@ fn radio(
 
 /// An icon in a circle, which is white for what is on.
 fn badge(pen: &Pen<'_>, icon: &str, on: bool, place: &Rect) -> Result<()> {
+    let (circle, color) = circle(pen, on, place);
+    pen.text(icon, Style::Icon(15), Side::Middle, &circle, color)
+}
+
+/// Returns where the icon goes and its color.
+fn circle(pen: &Pen<'_>, on: bool, place: &Rect) -> (Rect, D2D1_COLOR_F) {
     let circle = Rect::new(place.x + 6.0, place.y + 6.0, place.height - 12.0, place.height - 12.0);
     pen.fill(&circle, circle.height / 2.0, light(if on { 0.95 } else { 0.14 }));
-    pen.text(icon, Style::Icon(15), Side::Middle, &circle, if on { DARK } else { light(0.85) })
+    (circle, if on { DARK } else { light(0.85) })
+}
+
+fn percent(battery: &Battery) -> String {
+    format!("{}%", battery.percent)
+}
+
+/// Windows has one symbol for every ten percent, and the same again with a little bolt.
+fn battery_icon(battery: &Battery) -> String {
+    let tens = (u32::from(battery.percent.min(100)) + 5) / 10;
+    let symbol = match (tens, battery.charging) {
+        (10, false) => 0xE83F,
+        (_, false) => 0xE850 + tens,
+        (10, true) => 0xEA93,
+        (9, true) => 0xE83E,
+        (_, true) => 0xE85A + tens,
+    };
+    char::from_u32(symbol).unwrap_or_default().into()
 }
 
 /// A name and what there is to say about it. Without the second line, the name is in the middle.
@@ -680,7 +778,11 @@ fn list_row(pen: &Pen<'_>, row: &Row, place: &Rect) -> Result<()> {
                 2 => "\u{E873}",
                 _ => WIFI,
             };
-            badge(pen, strong, row.on, &switch)?;
+            // The bars that are missing stay visible, but dim.
+            let (circle, color) = circle(pen, row.on, &switch);
+            let dim = D2D1_COLOR_F { a: 0.3, ..color };
+            pen.text(WIFI, Style::Icon(15), Side::Middle, &circle, dim)?;
+            pen.text(strong, Style::Icon(15), Side::Middle, &circle, color)?;
         }
         Icon::Kind(kind) => badge(pen, icon_of(kind), row.on, &switch)?,
         Icon::Add => badge(pen, "\u{E710}", false, &switch)?,
@@ -697,5 +799,5 @@ fn list_row(pen: &Pen<'_>, row: &Row, place: &Rect) -> Result<()> {
         let number = Rect { x: end, width: 36.0, ..*place };
         pen.text(&format!("{percent}%"), Style::Small, Side::Right, &number, light(0.78))?;
     }
-    two_lines(pen, &row.title.0, row.note, &Rect { width: (end - open.x).max(0.0), ..open })
+    two_lines(pen, &row.title.0, &row.note.0, &Rect { width: (end - open.x).max(0.0), ..open })
 }

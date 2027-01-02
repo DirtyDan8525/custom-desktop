@@ -10,8 +10,9 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_BRUSH_PROPERTIES,
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-    D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1DeviceContext, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    ID2D1DeviceContext, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
@@ -23,7 +24,7 @@ use windows::Win32::Graphics::DirectWrite::{
     IDWriteTypography,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
-use windows::core::{BOOL, HSTRING, Result, w};
+use windows::core::{BOOL, HSTRING, Result, h, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::apps::Picture;
@@ -40,6 +41,8 @@ pub enum Style {
     Small,
     /// Icons from Windows' own icon font, in this size.
     Icon(u8),
+    /// Small colorful pictures, in this size.
+    Emoji(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -116,11 +119,13 @@ impl Fonts {
             return Ok(known.clone());
         }
         let [text, small] = &*self.text.borrow();
+        let emoji = h!("Segoe UI Emoji");
         let (font, weight, size) = match style {
             Style::Strong | Style::Clock => (text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0),
             Style::Normal => (text, DWRITE_FONT_WEIGHT_NORMAL, 12.5),
             Style::Small => (small, DWRITE_FONT_WEIGHT_NORMAL, 11.5),
             Style::Icon(size) => (&self.icons, DWRITE_FONT_WEIGHT_NORMAL, size.into()),
+            Style::Emoji(size) => (emoji, DWRITE_FONT_WEIGHT_NORMAL, size.into()),
         };
         let format = unsafe {
             let format = self.factory.CreateTextFormat(
@@ -216,7 +221,8 @@ impl<'a> Pen<'a> {
         let place = Vector2 { x: rect.x, y: rect.y };
         unsafe {
             self.brush.SetColor(&color);
-            self.context.DrawTextLayout(place, &layout, &self.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            let how = D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+            self.context.DrawTextLayout(place, &layout, &self.brush, how);
         }
         Ok(())
     }

@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::time::Duration;
 
 use cd_core::live::Update;
-use cd_core::live::batteries::{Battery, Entry, bluetooth, built_in};
+use cd_core::live::batteries::{Battery, Entry, bluetooth};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_GETIDLIST_FILTER_ENUMERATOR, CM_Get_DevNode_PropertyW, CM_Get_Device_ID_List_SizeW,
     CM_Get_Device_ID_ListW, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CR_SUCCESS,
@@ -15,8 +15,8 @@ use windows::Win32::Devices::Properties::{
 };
 use windows::Win32::Foundation::{DEVPROPKEY, HANDLE};
 use windows::Win32::System::Power::{
-    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, GetSystemPowerStatus, HPOWERNOTIFY, PowerSettingRegisterNotification,
-    PowerSettingUnregisterNotification, SYSTEM_POWER_STATUS,
+    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, HPOWERNOTIFY, PowerSettingRegisterNotification,
+    PowerSettingUnregisterNotification,
 };
 use windows::Win32::System::SystemServices::{GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING};
 use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
@@ -51,10 +51,7 @@ pub fn start(changed: Changed) -> std::io::Result<Worker<()>> {
 }
 
 fn read() -> Vec<Battery> {
-    let mut status = SYSTEM_POWER_STATUS::default();
-    let known = unsafe { GetSystemPowerStatus(&mut status) }.is_ok();
-    let own = known.then(|| built_in(status.BatteryFlag, status.BatteryLifePercent)).flatten();
-    own.into_iter().chain(bluetooth(&entries())).collect()
+    crate::battery::read().into_iter().chain(bluetooth(&entries())).collect()
 }
 
 type Callback = Box<dyn Fn() + Send + Sync>;

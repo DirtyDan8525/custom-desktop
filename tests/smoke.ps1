@@ -297,6 +297,9 @@ Start-Process $app
 Wait-Until "it starts with sample data" { [Ui]::IsWindowVisible((Notch)) -and [Ui]::IsWindowVisible((Dock)) }
 Start-Sleep 5
 Family-Shot "sample-rest" 60
+Frames "frames-music" @{ L = $middle - 160; T = 20; R = $middle + 160; B = 34 }
+$now = Desktop; $cpu = $now.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $now.Refresh()
+Write-Host ("idle: with music {0:n0} ms CPU in 10 s" -f ($now.TotalProcessorTime.TotalMilliseconds - $cpu))
 [Ui]::SetCursorPos($middle, 10) | Out-Null
 Wait-Until "the player opens with sample data" { (Notch-High) -gt $rest * 2 }
 Start-Sleep 1

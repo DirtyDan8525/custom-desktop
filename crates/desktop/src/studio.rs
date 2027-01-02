@@ -387,6 +387,32 @@ impl Studio {
         what.StartAnimation(h!("Offset.Y"), &animation)
     }
 
+    /// Up and down for as long as it is there, each `kind` a little differently.
+    pub fn dance(&self, what: &Visual, kind: usize) -> Result<()> {
+        const HEIGHTS: [[f32; 5]; 4] = [
+            [0.35, 0.8, 0.45, 1.0, 0.35],
+            [0.9, 0.4, 1.0, 0.55, 0.9],
+            [0.5, 1.0, 0.3, 0.75, 0.5],
+            [0.7, 0.3, 0.85, 0.4, 0.7],
+        ];
+        let heights = HEIGHTS[kind % HEIGHTS.len()];
+        let size = |part: f32| Vector3 { x: 1.0, y: part, z: 1.0 };
+        what.SetScale(size(heights[0]))?;
+        if !moves() {
+            return Ok(());
+        }
+        let gentle = self
+            .compositor
+            .CreateCubicBezierEasingFunction(Vector2 { x: 0.4, y: 0.0 }, Vector2 { x: 0.6, y: 1.0 })?;
+        let animation = self.compositor.CreateVector3KeyFrameAnimation()?;
+        for (index, height) in heights.into_iter().enumerate() {
+            animation.InsertKeyFrameWithEasingFunction(index as f32 / 4.0, size(height), &gentle)?;
+        }
+        animation.SetDuration(span(Duration::from_millis(1300 + 170 * kind as u64)))?;
+        animation.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        what.StartAnimation(h!("Scale"), &animation)
+    }
+
     pub fn fade(&self, what: &Visual, to: f32, wait: Duration, time: Duration) -> Result<()> {
         let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
         animation.InsertKeyFrame(1.0, to)?;

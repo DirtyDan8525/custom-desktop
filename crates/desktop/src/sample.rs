@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use cd_core::lists::{Attempt, Device, Network, Networks, Speaker};
+use cd_core::live::batteries::Battery;
 use cd_core::notch::Song;
 use cd_core::progress::{Report, Tracker};
 use cd_win::bluetooth::Devices;
@@ -45,6 +46,8 @@ pub fn fill(data: &mut Data) {
         can_go_previous: true,
         app: "sample".into(),
     });
+    data.weather = Some(("partly-cloudy-day", "21\u{b0}".into()));
+    data.battery = Some(Battery { name: "This PC".into(), kind: "laptop", percent: 80, charging: true });
     let windows = PathBuf::from(r"C:\Windows");
     let app = |file: &str, level, muted| AppVolume { app: App::Program(windows.join(file)), level, muted };
     data.volumes = vec![
