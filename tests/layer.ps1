@@ -103,8 +103,15 @@ function Clicks([string]$What) {
 function Explorer { $id = 0; [Ui]::GetWindowThreadProcessId([Ui]::GetShellWindow(), [ref]$id) | Out-Null; $id }
 
 # GitHub's machines start with a message about their paging file, right where the widget goes.
-$message = [Ui]::FindWindowExW(0, 0, "#32770", "System Properties")
-if ($message -ne 0) { [Ui]::PostMessageW($message, 16, 0, 0) | Out-Null }
+# Closing it can open a second window, so go on until none has been there for a while.
+$quiet = 0
+foreach ($i in 1..60) {
+    $found = "System Properties", "Performance Options", "Virtual Memory" | ForEach-Object { [Ui]::FindWindowExW(0, 0, "#32770", $_) } | Where-Object { $_ -ne 0 }
+    foreach ($message in $found) { [Ui]::PostMessageW($message, 16, 0, 0) | Out-Null }
+    $quiet = if ($found) { 0 } else { $quiet + 1 }
+    if ($quiet -ge 12) { break }
+    Start-Sleep -Milliseconds 250
+}
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2
 Write-Host "--- before"; Show-Order
 foreach ($approach in $Approaches) {

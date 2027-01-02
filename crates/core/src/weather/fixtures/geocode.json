@@ -1,0 +1,13 @@
+{
+  "results": [
+    {"id": 5028500, "name": "Grand Marais", "latitude": 47.75045, "longitude": -90.33427, "feature_code": "PPLA2",
+     "country_code": "US", "timezone": "America/Chicago", "population": 1327, "postcodes": ["55604"],
+     "country": "United States", "admin1": "Minnesota", "admin2": "Cook"},
+    {"id": 4994347, "name": "Grand Marais", "latitude": 46.67081, "longitude": -85.98517, "feature_code": "PPL",
+     "country_code": "US", "timezone": "America/Detroit", "country": "United States", "admin1": "Michigan",
+     "admin2": "Alger"},
+    {"id": 2797228, "name": "Grand Marais", "latitude": 50.68989, "longitude": 3.84969, "feature_code": "PPL",
+     "country_code": "BE", "country": "Belgium", "admin1": "Wallonia"}
+  ],
+  "generationtime_ms": 0.38
+}

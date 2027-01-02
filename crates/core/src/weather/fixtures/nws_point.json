@@ -1,0 +1,15 @@
+{
+  "id": "https://api.weather.gov/points/46.79,-92.1",
+  "type": "Feature",
+  "properties": {
+    "cwa": "DLH",
+    "type": "land",
+    "gridId": "DLH",
+    "gridX": 91,
+    "gridY": 69,
+    "forecastGridData": "https://api.weather.gov/gridpoints/DLH/91,69",
+    "relativeLocation": {"type": "Feature", "properties": {"city": "Duluth", "state": "MN"}},
+    "timeZone": "America/Chicago",
+    "astronomicalData": {"sunrise": "2027-01-01T07:53:14-06:00", "transit": "2027-01-01T12:11:58-06:00"}
+  }
+}

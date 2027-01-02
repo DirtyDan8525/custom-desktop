@@ -3,6 +3,8 @@
 pub mod calendar;
 pub mod dock;
 pub mod exit;
+pub mod fetch;
+pub mod live;
 pub mod logfile;
 pub mod marker;
 pub mod notch;
@@ -17,4 +19,5 @@ pub mod settings;
 pub mod start;
 pub mod supervise;
 pub mod tint;
+pub mod weather;
 pub mod widget;
