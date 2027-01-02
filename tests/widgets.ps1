@@ -28,7 +28,8 @@ public static class Desk {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool SystemParametersInfoW(int a, int b, out Rect r, int f);
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, int m, IntPtr a, IntPtr b);
   // The test machine shows this by itself, at any moment.
-  public static void CloseDialogs() { foreach (var w in All("#32770", "")) if (IsWindowVisible(w)) PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
+  [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr w, out int process);
+  public static int[] DialogOwners() { var all = new List<int>(); foreach (var w in All("#32770", "")) if (IsWindowVisible(w)) { int p; GetWindowThreadProcessId(w, out p); all.Add(p); PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); } return all.ToArray(); }
   public static void TrayMenu() { PostMessageW(All("CustomDesktop.Main", "")[0], 0x8001, IntPtr.Zero, (IntPtr)0x205); }
   public static void Wallpaper(string path) { SystemParametersInfoW(20, 0, path, 3); }
   public static Rect Free() { Rect r; SystemParametersInfoW(48, 0, out r, 0); return r; }
@@ -86,6 +87,16 @@ function Click([int]$X, [int]$Y, [switch]$Right) {
 function Type-Keys([string]$Keys) { [Windows.Forms.SendKeys]::SendWait($Keys) }
 function Menu { [Desk]::All("#32768", "") | Where-Object { [Desk]::IsWindowVisible($_) } }
 function Editor { [Desk]::All("CustomDesktop.Editor", "").Count -gt 0 }
+
+# Closing one of them can open the next, so the program behind them goes as well.
+function Close-Dialogs {
+    foreach ($i in 1..3) {
+        $owners = [Desk]::DialogOwners()
+        if (-not $owners) { return }
+        Get-Process -Id $owners -ErrorAction SilentlyContinue | Where-Object Name -notin "explorer", "custom-desktop" | Stop-Process -Force
+        Start-Sleep -Milliseconds 400
+    }
+}
 
 # A hill at dusk, in different colours.
 function Paint([string]$Path, [int]$W, [int]$H, [string]$High, [string]$Low, [string]$Hill, [double]$SunX, [double]$SunY) {
@@ -165,13 +176,14 @@ function Idle([string]$What) {
     Write-Host ("idle: {0}: {1:n1} MB private, {2:n0} ms CPU in 20 s" -f $What, ($p.PrivateMemorySize64 / 1MB), ($p.TotalProcessorTime.TotalMilliseconds - $cpu))
 }
 Idle "without widgets"
-[Desk]::CloseDialogs()
+Close-Dialogs
 Set-Content "$data/settings.toml" "version = 1`n$first"
 Wait-Until "seven widgets appear" { [Desk]::All("CustomDesktop.Widget", "").Count -eq 7 }
 Start-Sleep 3
 Shot "widgets-start"
 
 # The place for the weather, typed by hand.
+Close-Dialogs
 $r = Place "Weather" 0
 Click (($r.L + $r.R) / 2) (($r.T + $r.B) / 2)
 Wait-Until "a click asks for the place" { Editor }
@@ -191,7 +203,7 @@ Start-Sleep 2
 Shot "widgets-first"
 
 # Moving, catching and resizing.
-[Desk]::CloseDialogs(); Start-Sleep 1
+Close-Dialogs; Start-Sleep 1
 $clock = Widget "Clock" 0
 $all = [Desk]::All("CustomDesktop.Widget", "Clock")
 foreach ($w in $all) { $r = [Desk]::Place($w); if (($r.R - $r.L) -gt 300) { $clock = $w } }
@@ -230,13 +242,13 @@ Idle "seven widgets"
 Set-Content "$data/settings.toml" "version = 1`n$second"
 Wait-Until "the other widgets appear" { [Desk]::All("CustomDesktop.Widget", "").Count -eq 10 }
 Start-Sleep 5
-[Desk]::CloseDialogs(); Start-Sleep 1
+Close-Dialogs; Start-Sleep 1
 Shot "widgets-second"
 Idle "ten others, with readings"
 
 # Typing in a note and a task, and ticking one.
 function Big([string]$Name, [int]$Left) { foreach ($w in [Desk]::All("CustomDesktop.Widget", $Name)) { $r = [Desk]::Place($w); if ($r.L -eq $Left) { return $r } } }
-[Desk]::CloseDialogs()
+Close-Dialogs
 $r = Big "Sticky note" 40
 Click ($r.L + 90) ($r.B - 60)
 Wait-Until "a click opens the note" { Editor }
