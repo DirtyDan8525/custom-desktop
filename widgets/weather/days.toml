@@ -3,7 +3,7 @@ type = "stack"
 fill = "glass"
 radius = "theme"
 children = [
-  { type = "text", text = "Choose a place", size = "11%", min_size = 11, color = "soft", align = "center", action = "choose", when = { not = "{weather.icon}" } },
+  { type = "text", text = "{weather.status|Choose a place}", size = "11%", min_size = 11, color = "soft", align = "center", action = "choose", when = { not = "{weather.icon}" } },
   { type = "column", padding = ["8%", "9%", "8%", "8%"], gap = "7%", when = { value = "{weather.icon}" }, children = [
     { type = "row", grow = 4, gap = "5%", align = "center", children = [
       { type = "text", text = "{weather.temp:0|--}\u00b0", font = "display", weight = 600, size = "80%", align = "center", grow = 1, when = { narrower_than = 140 } },

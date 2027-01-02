@@ -11,7 +11,7 @@ use std::time::Instant;
 use cd_core::calendar::{self, Calendar, Wall, to_wall};
 use cd_core::live::{Source, Update};
 use cd_core::paths::Paths;
-use cd_core::weather::{Location, Place, Units, Weather};
+use cd_core::weather::{LocateError, Location, Place, State, Units, Weather};
 use cd_core::widget::contents::Contents;
 use cd_core::widget::placement::{self, Grip, Limits, Monitor, Placed, Position, arrange, monitor_at};
 use cd_core::widget::secrets::Secrets;
@@ -124,6 +124,8 @@ enum Choice {
     Do(Action),
     Follow,
     Units(Units),
+    /// A web page.
+    Open(&'static str),
     AddCalendar,
     ForgetCalendar(usize),
     RemoveDone,
@@ -445,7 +447,7 @@ impl Desk {
         let content = self.contents.of(item.placed.id);
         let value = |need: &str| match need {
             "time" => Value::Time(local_wall().0),
-            "weather" => self.weather.as_ref().map_or(Value::Nothing, |weather| weather.values(self.units)),
+            "weather" => self.weather_values(),
             "pictures" => content.picture_values(),
             "notes" => content.note_values(),
             "tasks" => content.task_values(),
@@ -463,6 +465,19 @@ impl Desk {
                 .map_or(Value::Nothing, |(_, update)| update.values(self.units)),
         };
         Value::map(item.widget.needs.iter().map(|need| (need.as_str(), value(need))))
+    }
+
+    fn weather_values(&self) -> Value {
+        let Some(weather) = &self.weather else { return Value::Nothing };
+        let status = match weather.state() {
+            State::Ready(_) => return weather.values(self.units),
+            // The widget then asks for a place by itself.
+            State::NotSet => return Value::Nothing,
+            State::Loading => "Getting the weather",
+            State::NoLocation(LocateError::Denied) => "Windows does not share the location",
+            State::NoLocation(LocateError::Unavailable) => "The location is not known",
+        };
+        Value::map([("status", status.into())])
     }
 
     fn media_values(&self) -> Value {
@@ -921,8 +936,11 @@ impl Desk {
                 Entry::item("Choose a place...", Choice::Do(Action::Choose)),
                 Entry::Item("Follow this PC".into(), follows, Choice::Follow),
                 Entry::Menu("Temperature".into(), units.into()),
-                Entry::Line,
             ]);
+            // The services ask for this next to their weather.
+            let credits = self.weather.as_ref().map(Weather::credits).unwrap_or_default();
+            entries.extend(credits.into_iter().map(|(words, link)| Entry::item(words, Choice::Open(link))));
+            entries.push(Entry::Line);
         }
         if has("pictures") {
             entries.push(Entry::item("Choose pictures...", Choice::Do(Action::Choose)));
@@ -1081,7 +1099,8 @@ fn choose(id: u32, choice: Choice) {
                 desk.refresh(None);
             });
         }
-        Choice::AddCalendar => ask_calendar(id),
+        Choice::Open(link) => app::open_page(link),
+        Choice::AddCalendar => ask_calendar(id, "Secret address in iCal format"),
         Choice::ForgetCalendar(at) => {
             with(|desk| {
                 if at < desk.secrets.calendars.len() {
@@ -1136,7 +1155,7 @@ fn act(id: u32, action: Action, target: &str) {
             if needs(&widget, "weather") {
                 ask_place(id);
             } else if needs(&widget, "calendar") {
-                ask_calendar(id);
+                ask_calendar(id, "Secret address in iCal format");
             } else if needs(&widget, "pictures") {
                 choose_pictures(id);
             }
@@ -1155,10 +1174,15 @@ fn ask_place(id: u32) {
     });
 }
 
-fn ask_calendar(id: u32) {
-    ask(id, "Secret address in iCal format", |text| {
-        let Ok(address) = calendar::FeedAddress::parse(&text) else {
-            return log::warn!("that is not the address of a calendar");
+fn ask_calendar(id: u32, title: &str) {
+    ask(id, title, move |text| {
+        if text.trim().is_empty() {
+            return;
+        }
+        let address = match calendar::FeedAddress::parse(&text) {
+            Ok(address) => address,
+            // Ask again, and say what was wrong.
+            Err(problem) => return ask_calendar(id, problem),
         };
         with(|desk| {
             desk.secrets.add_calendar(address.reveal());

@@ -29,6 +29,7 @@ public static class Desk {
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr w, int m, IntPtr a, IntPtr b);
   // The test machine shows this by itself, at any moment.
   public static void CloseDialogs() { foreach (var w in All("#32770", "")) if (IsWindowVisible(w)) PostMessageW(w, 0x10, IntPtr.Zero, IntPtr.Zero); }
+  public static void TrayMenu() { PostMessageW(All("CustomDesktop.Main", "")[0], 0x8001, IntPtr.Zero, (IntPtr)0x205); }
   public static void Wallpaper(string path) { SystemParametersInfoW(20, 0, path, 3); }
   public static Rect Free() { Rect r; SystemParametersInfoW(48, 0, out r, 0); return r; }
   public static Rect Place(IntPtr w) { Rect r; GetWindowRect(w, out r); return r; }
@@ -285,6 +286,24 @@ Shot "widgets-no-glass"
 
 Set-Content "$data/settings.toml" "version = 1"
 Wait-Until "all of them go away" { [Desk]::All("CustomDesktop.Widget", "").Count -eq 0 }
+
+# Adding one from the icon next to the clock, and removing it again.
+Move-Mouse 1000 500
+[Desk]::TrayMenu()
+Wait-Until "the tray menu opens" { Menu }
+Start-Sleep -Milliseconds 400
+Type-Keys "{UP 2}{RIGHT}{DOWN}{DOWN}"
+Start-Sleep -Milliseconds 400
+Shot "widgets-tray" @{ L = 800; T = 300; R = 1500; B = 800 }
+Type-Keys "{ENTER}"
+Wait-Until "a clock is added" { [Desk]::All("CustomDesktop.Widget", "Clock").Count -eq 1 }
+$r = Place "Clock"; $free = [Desk]::Free()
+if ($r.R -ne $free.R - 16 -or $r.T -ne $free.T + 16) { throw "the new clock is at $r" }
+Click (($r.L + $r.R) / 2) (($r.T + $r.B) / 2) -Right
+Wait-Until "it has a menu" { Menu }
+Start-Sleep -Milliseconds 300
+Type-Keys "{UP}{ENTER}"
+Wait-Until "and can be removed" { [Desk]::All("CustomDesktop.Widget", "").Count -eq 0 }
 Show-Log
 Start-Process $app -ArgumentList "--quit" -Wait
 Wait-Until "the app closes" { -not (Get-Process custom-desktop -ErrorAction SilentlyContinue) }

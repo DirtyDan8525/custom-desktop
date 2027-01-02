@@ -90,7 +90,7 @@ Anything that is unavailable is simply missing, so add a `|fallback` or a `when`
 | Data | Values |
 |---|---|
 | `time` | A time, with `hour`, `minute`, `second`, `day`, `month`, `year`, `hour_angle`, `minute_angle`, `second_angle`, `day_progress` |
-| `weather` | `temp`, `high`, `low` (numbers, in the person's unit), `condition`, `icon`, `place`, and `days`: a list with `name`, `icon`, `high`, `low`, and `low_at`, `high_at` (0 to 1, the place between the coldest and warmest of all days) |
+| `weather` | `temp`, `high`, `low` (numbers, in the person's unit), `condition`, `icon`, `place`, `status` (why there is no weather yet), and `days`: a list with `name`, `icon`, `high`, `low`, and `low_at`, `high_at` (0 to 1, the place between the coldest and warmest of all days) |
 | `calendar` | `events`: a list with `title`, `location`, `day`, `start`, `end` (times), `note` ("All day" or "Ongoing" when there is no `start`), `calendar`, `color`. `month`: `name`, `year`, `weekdays` (7), `days` (42) with `number`, `today`, `other` (not this month), `busy`, `color` |
 | `media` | `title`, `artist`, `album`, `cover` (a picture), `progress` (0 to 1), `playing`, `idle` (there is no player) |
 | `pictures` | `items`: a list with `image` and `caption` |

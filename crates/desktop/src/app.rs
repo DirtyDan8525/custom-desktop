@@ -353,6 +353,11 @@ pub fn open_windows_settings() {
     }
 }
 
+/// Opens a web page of ours in the browser.
+pub fn open_page(link: &'static str) {
+    open(Path::new(link));
+}
+
 /// The same menu as the icon next to the clock, where the mouse is.
 pub fn show_menu() {
     let _ = unsafe { PostMessageW(main_window(), tray::CLICKED, WPARAM(0), LPARAM(WM_RBUTTONUP as isize)) };

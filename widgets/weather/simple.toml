@@ -7,7 +7,7 @@ padding = "12%"
 fill = "glass"
 radius = "theme"
 children = [
-  { type = "text", text = "Choose a place", size = "22%", min_size = 10, lines = 2, color = "soft", align = "center", grow = 1, action = "choose", when = { not = "{weather.icon}" } },
+  { type = "text", text = "{weather.status|Choose a place}", size = "22%", min_size = 10, lines = 2, color = "soft", align = "center", grow = 1, action = "choose", when = { not = "{weather.icon}" } },
   { type = "icon", icon = "{weather.icon}", size = "62%", when = { value = "{weather.icon}", wider_than = 90 } },
   { type = "text", text = "{weather.temp:0|--}\u00b0", font = "display", weight = 600, size = "60%", align = "center", grow = 1, when = { value = "{weather.icon}" } },
 ]
