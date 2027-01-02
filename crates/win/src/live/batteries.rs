@@ -23,15 +23,19 @@ use windows::Win32::UI::WindowsAndMessaging::DEVICE_NOTIFY_CALLBACK;
 use windows::core::{GUID, HSTRING, PCWSTR, w};
 
 use super::Changed;
-use crate::worker::{Jobs, Worker};
+use crate::worker::Worker;
 
 /// Windows has no event for the battery of a Bluetooth device. Looking takes a few milliseconds.
 const EVERY: Duration = Duration::from_secs(30);
 
 pub fn start(changed: Changed) -> std::io::Result<Worker<()>> {
     Worker::start("batteries", move |jobs, inbox| {
-        let _events = [GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING]
-            .map(|setting| PowerEvent::watch(&setting, jobs.clone()));
+        let _events = [GUID_ACDC_POWER_SOURCE, GUID_BATTERY_PERCENTAGE_REMAINING].map(|setting| {
+            PowerEvent::watch(&setting, {
+                let jobs = jobs.clone();
+                move || jobs.send(())
+            })
+        });
         let mut shown = None;
         loop {
             let now = read();
@@ -53,17 +57,21 @@ fn read() -> Vec<Battery> {
     own.into_iter().chain(bluetooth(&entries())).collect()
 }
 
-/// Tells us at once about the charger and about each percent of the PC's own battery.
-struct PowerEvent(Option<HPOWERNOTIFY>);
+type Callback = Box<dyn Fn() + Send + Sync>;
+
+/// Tells us at once about the charger or about each percent of the PC's own battery. Windows also
+/// calls once at the start.
+pub(crate) struct PowerEvent(Option<HPOWERNOTIFY>);
 
 impl PowerEvent {
-    fn watch(setting: &GUID, jobs: Jobs<()>) -> Self {
+    pub fn watch(setting: &GUID, call: impl Fn() + Send + Sync + 'static) -> Self {
         // These few bytes are never given back, because Windows does not say whether its last
         // call is over.
-        let jobs: &'static Jobs<()> = Box::leak(Box::new(jobs));
+        let call: Callback = Box::new(call);
+        let call: &'static Callback = Box::leak(Box::new(call));
         let subscribe = Box::leak(Box::new(DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS {
             Callback: Some(power_changed),
-            Context: (&raw const *jobs).cast_mut().cast(),
+            Context: (&raw const *call).cast_mut().cast(),
         }));
         let recipient = HANDLE((&raw mut *subscribe).cast());
         let mut handle = std::ptr::null_mut();
@@ -87,7 +95,7 @@ impl Drop for PowerEvent {
 }
 
 unsafe extern "system" fn power_changed(context: *const c_void, _: u32, _: *const c_void) -> u32 {
-    unsafe { &*context.cast::<Jobs<()>>() }.send(());
+    unsafe { (*context.cast::<Callback>())() };
     0
 }
 

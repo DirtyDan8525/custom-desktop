@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::lists::Device;
+use crate::lists;
 use crate::widget::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,25 +53,49 @@ pub struct Entry {
     pub percent: Option<u8>,
 }
 
+/// A connected Bluetooth device.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    /// Stays the same when it connects again.
+    pub id: u128,
+    pub name: String,
+    /// The name of an icon.
+    pub kind: &'static str,
+    /// Many devices do not tell, or only some seconds after connecting.
+    pub percent: Option<u8>,
+}
+
 /// The connected devices that tell Windows their battery level, in order of name. A headset that
 /// is off keeps its last level, so what is not connected does not count.
 pub fn bluetooth(entries: &[Entry]) -> Vec<Battery> {
     // Windows does not say whether a Bluetooth device is charging.
-    let battery = |known: Known| {
-        let (name, kind) = (known.name, known.kind.unwrap_or("battery"));
-        Some(Battery { name, kind, percent: known.percent?, charging: false })
+    let battery = |device: Device| {
+        Some(Battery { name: device.name, kind: device.kind, percent: device.percent?, charging: false })
     };
-    let mut found: Vec<Battery> =
-        together(entries).into_iter().filter(|known| known.connected).filter_map(battery).collect();
-    found.sort_by_cached_key(|battery| battery.name.to_lowercase());
+    connected(entries).into_iter().filter_map(battery).collect()
+}
+
+/// All connected devices, in order of name.
+pub fn connected(entries: &[Entry]) -> Vec<Device> {
+    let mut found: Vec<Device> = together(entries)
+        .into_iter()
+        .filter(|known| known.connected)
+        .map(|known| Device {
+            id: known.device,
+            name: known.name,
+            kind: known.kind.unwrap_or("battery"),
+            percent: known.percent,
+        })
+        .collect();
+    found.sort_by_cached_key(|device| device.name.to_lowercase());
     found
 }
 
 /// Every paired device, connected or not. `can_connect` says which ones Windows lets us connect.
-pub fn paired(entries: &[Entry], can_connect: impl Fn(u128) -> bool) -> Vec<Device> {
-    let mut found: Vec<Device> = Vec::new();
+pub fn paired(entries: &[Entry], can_connect: impl Fn(u128) -> bool) -> Vec<lists::Device> {
+    let mut found: Vec<lists::Device> = Vec::new();
     for known in together(entries).into_iter().filter(|known| known.has_main) {
-        let device = Device {
+        let device = lists::Device {
             id: known.device,
             name: known.name.as_str().into(),
             kind: known.kind.unwrap_or("bluetooth"),
@@ -200,6 +224,8 @@ mod tests {
             short,
             [("Buds", "headphones", 5), ("Travel Mouse", "mouse", 35), ("WH-1000", "headphones", 70)]
         );
+        let all: Vec<_> = connected(&entries).iter().map(|device| (device.id, device.percent)).collect();
+        assert_eq!(all, [(6, Some(5)), (5, None), (2, Some(35)), (1, Some(70)), (4, None)]);
     }
 
     #[test]
