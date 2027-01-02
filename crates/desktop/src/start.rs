@@ -31,8 +31,9 @@ use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, Glo
 use windows::Win32::System::Power::SetSuspendState;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
-    VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP, VK_V, VK_X,
+    GetKeyState, INPUT, INPUT_MOUSE, SendInput, VIRTUAL_KEY, VK_A, VK_BACK, VK_C, VK_CONTROL, VK_DELETE,
+    VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    VK_TAB, VK_UP, VK_V, VK_X,
 };
 use windows::Win32::UI::Shell::{
     IShellItem2, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, ShellExecuteExW,
@@ -491,7 +492,7 @@ pub fn open(window: HWND) {
     if dock::open_menu() != Some(true) {
         return;
     }
-    if !unsafe { SetForegroundWindow(window) }.as_bool() {
+    if !take_keyboard(window) {
         log::warn!("Windows did not give the Start menu the keyboard");
     }
     let took = began.elapsed();
@@ -508,6 +509,20 @@ pub fn open(window: HWND) {
             log::info!("Start menu opened in {:.1} ms", took.as_secs_f64() * 1000.0);
         }
     });
+}
+
+/// Windows only lets the program in front, or the one that had the last input, choose what gets the
+/// keyboard. The Windows key goes to neither. A mouse that moves nowhere counts as input, which is
+/// also how PowerToys opens its launcher. Clicks on the dock never need it.
+fn take_keyboard(window: HWND) -> bool {
+    unsafe {
+        let _ = SetForegroundWindow(window);
+        if GetForegroundWindow() != window {
+            SendInput(&[INPUT { r#type: INPUT_MOUSE, ..Default::default() }], size_of::<INPUT>() as i32);
+            let _ = SetForegroundWindow(window);
+        }
+        GetForegroundWindow() == window
+    }
 }
 
 /// `give_back` is for when nobody clicked into another window.
