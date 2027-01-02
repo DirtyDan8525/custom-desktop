@@ -2,6 +2,10 @@
 //!
 //! Only apps and Windows settings are ever listed. There are no files and no web results.
 
+pub mod field;
+pub mod lone_key;
+pub mod panel;
+pub mod place;
 pub mod search;
 pub mod settings_pages;
 pub mod skip;

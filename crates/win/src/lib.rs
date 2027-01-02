@@ -11,6 +11,7 @@ pub mod location;
 pub mod media;
 pub mod quiet;
 pub mod radios;
+pub mod start_key;
 pub mod taskbar;
 pub mod volume;
 pub mod wake;
