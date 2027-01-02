@@ -45,3 +45,19 @@ jobs:
             target/release/custom-desktop.exe
             target/release/custom-desktop-guard.exe
           if-no-files-found: error
+
+  layer:
+    name: Desktop layer on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The older one still has the desktop from before Windows 11 24H2.
+        os: [windows-2025, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p cd-win --examples --locked
+      - shell: pwsh
+        run: ./tests/layer.ps1
