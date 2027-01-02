@@ -16,10 +16,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONT
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-    GetClientRect, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW, LoadCursorW, PostMessageW,
+    ES_WANTRETURN, GetClientRect, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW, LoadCursorW, PostMessageW,
     RegisterClassW, SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOW_EX_STYLE,
     WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CTLCOLOREDIT, WM_ERASEBKGND, WM_KEYDOWN, WM_SETFONT,
-    WNDCLASSW, WS_CHILD, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
@@ -105,7 +105,7 @@ pub fn open(look: Look, text: &str, done: impl FnOnce(String) + 'static) -> Resu
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             CLASS,
             w!("Custom Desktop"),
-            WS_POPUP,
+            WS_POPUP | WS_CLIPCHILDREN,
             left,
             top,
             width,
@@ -124,7 +124,7 @@ pub fn open(look: Look, text: &str, done: impl FnOnce(String) + 'static) -> Resu
         );
         let line = (look.size * 1.4) as i32;
         let (inset, from) = if look.title.is_empty() { (0, 0) } else { (look.size as i32, line * 2) };
-        let style = if look.lines { ES_MULTILINE | ES_AUTOVSCROLL } else { ES_AUTOHSCROLL };
+        let style = if look.lines { ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN } else { ES_AUTOHSCROLL };
         // The field wants both characters at the end of a line.
         let start = HSTRING::from(text.replace("\r\n", "\n").replace('\n', "\r\n"));
         let field = CreateWindowExW(
@@ -234,6 +234,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
                 unsafe {
                     let _ = GetClientRect(window, &mut all);
                     FillRect(context, &all, editor.brush);
+                    // Windows crashes on text without letters.
+                    if editor.look.title.is_empty() {
+                        return;
+                    }
                     let size = editor.look.size as i32;
                     let old = SelectObject(context, editor.fonts[1].into());
                     SetTextColor(context, rgb(editor.look.text));
