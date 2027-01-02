@@ -108,7 +108,7 @@ impl Fonts {
             ["Segoe UI Variable Text", "Segoe UI Variable Small"].map(|new| self.pick(new, "Segoe UI"))
         });
         self.formats.borrow_mut().clear();
-        log::info!("font: {}", self.text.borrow()[0]);
+        log::info!("font: {}", self.text.borrow()[0].to_string_lossy());
     }
 
     fn format(&self, style: Style, side: Side) -> Result<IDWriteTextFormat> {
