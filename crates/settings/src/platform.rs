@@ -100,6 +100,7 @@ mod windows_only {
         let mut names: Vec<String> = (0..count).filter_map(|index| read(&installed, index)).collect();
         names.sort_by_key(|name| name.to_lowercase());
         names.dedup();
+        log::info!("{} fonts to choose from", names.len());
         names
     }
 

@@ -15,8 +15,9 @@ function Shot([string]$Name) {
 function File-Has([string]$Pattern) { (Get-Content $file -Raw) -match $Pattern }
 
 Wait-Until "the settings window opens" { (Window) -ne [IntPtr]::Zero -and [Ui]::IsWindowVisible((Window)) }
-Start-Sleep 2
 $old = Get-Content $file -Raw
+Set-Content $file ""
+Start-Sleep 2
 Shot "settings-dock"
 Start-Process $App -Wait
 if ((Running).Count -ne 1) { throw "a second settings window opened" }
@@ -43,7 +44,7 @@ Wait-Until "and the dock returns" { [Ui]::IsWindowVisible((Dock)) }
 Set-Content $file "gap = = oops"
 Start-Sleep 2
 Shot "settings-mistake"
-Set-Content $file $old
+Set-Content $file ""
 
 foreach ($page in "notch", "glass") {
     Running | Stop-Process -Force
@@ -58,6 +59,8 @@ Start-Sleep 10
 $one.Refresh()
 Write-Host ("settings idle: {0:n1} MB private, {1:n0} ms CPU in 10 s, exe {2:n1} MB" -f ($one.PrivateMemorySize64 / 1MB), ($one.TotalProcessorTime.TotalMilliseconds - $cpu), ((Get-Item $App).Length / 1MB))
 Write-Host "--- settings.log"; Get-Content "$Data/settings.log" -ErrorAction SilentlyContinue
+if (-not (Log-Has settings "fonts to choose from")) { throw "no list of fonts" }
 Running | Stop-Process -Force
+Set-Content $file $old
 Wait-Until "the settings window is gone" { (Window) -eq [IntPtr]::Zero }
 Start-Sleep 1
