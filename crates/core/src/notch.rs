@@ -6,6 +6,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crate::alerts::Alert;
+use crate::clocks::Ring;
 use crate::lists::Page;
 use crate::private::Private;
 
@@ -14,6 +16,11 @@ use crate::private::Private;
 pub struct Rules {
     pub message_for: Duration,
     pub song_for: Duration,
+    /// A device, the charger or the battery, and the volume after its last change.
+    pub alert_for: Duration,
+    pub volume_for: Duration,
+    /// How long the files stay open after one was put down there.
+    pub after_drop: Duration,
     /// New messages keep their pop-up alive, but never longer than this in total.
     pub longest: Duration,
     /// A song has to stay this long before it is shown, so quick skips only show the last one.
@@ -39,6 +46,9 @@ impl Default for Rules {
         Self {
             message_for: Duration::from_secs(5),
             song_for: Duration::from_secs(3),
+            alert_for: Duration::from_secs(4),
+            volume_for: Duration::from_millis(1500),
+            after_drop: Duration::from_secs(3),
             longest: Duration::from_secs(12),
             song_settle: Duration::from_millis(400),
             long_pause: Duration::from_secs(5),
@@ -67,7 +77,7 @@ pub struct Song {
     pub artist: Private,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Popup {
     /// The newest message of a chat, and how many arrived for this pop-up.
     Message {
@@ -75,13 +85,16 @@ pub enum Popup {
         count: u32,
     },
     Song(Song),
+    Alert(Alert),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum View<'a> {
     /// Resting. Only the clock.
     Clock,
     Popup(&'a Popup),
+    /// A timer or a reminder is due. Stays until it is answered.
+    Ring(&'a Ring),
     /// The small music player.
     Player,
     /// The quick settings are open.
@@ -99,6 +112,8 @@ enum Now {
         since: Instant,
         until: Instant,
     },
+    /// The first of `rings`.
+    Ring,
     /// Pinned means it was clicked, so it stays open when the cursor leaves.
     Expanded {
         player: bool,
@@ -119,6 +134,9 @@ pub struct Notch {
     rules: Rules,
     now: Now,
     waiting: VecDeque<Waiting>,
+    /// Alerts that could not be shown yet.
+    alerts: VecDeque<(Alert, Instant)>,
+    rings: VecDeque<Ring>,
     /// The song he already knows about. `None` until the first report after starting.
     known: Option<Option<Song>>,
     /// Whether music plays right now, whatever song it is.
@@ -141,6 +159,8 @@ impl Notch {
             rules,
             now: Now::Clock,
             waiting: VecDeque::new(),
+            alerts: VecDeque::new(),
+            rings: VecDeque::new(),
             known: None,
             playing: false,
             heard: false,
@@ -163,6 +183,7 @@ impl Notch {
         match &self.now {
             _ if self.fullscreen => View::Hidden,
             Now::Clock => View::Clock,
+            Now::Ring => self.rings.front().map_or(View::Clock, View::Ring),
             Now::Popup { popup, .. } => View::Popup(popup),
             Now::Expanded { player: true, .. } => View::Player,
             Now::Expanded { page: Some(page), .. } => View::List(*page),
@@ -195,6 +216,55 @@ impl Notch {
         self.change(now, |notch| notch.add_message(now, message))
     }
 
+    /// Something happened to the PC. Nothing of it is shown later than `stale_after`.
+    pub fn alert(&mut self, now: Instant, alert: Alert) -> bool {
+        self.change(now, |notch| notch.add_alert(now, alert))
+    }
+
+    /// Something is due. It waits for the end of a game and until he is done with an open notch.
+    pub fn ring(&mut self, now: Instant, rings: impl IntoIterator<Item = Ring>) -> bool {
+        self.change(now, |notch| notch.rings.extend(rings))
+    }
+
+    /// He clicked the alert away. Returns what it was about.
+    pub fn answer(&mut self, now: Instant) -> Option<Ring> {
+        let mut answered = None;
+        self.change(now, |notch| {
+            if matches!(notch.now, Now::Ring) {
+                answered = notch.rings.pop_front();
+                notch.show(Now::Clock);
+            }
+        });
+        answered
+    }
+
+    /// Files are held over the notch. Opens the place for them.
+    pub fn drag_over(&mut self, now: Instant) -> bool {
+        self.change(now, |notch| {
+            notch.open_at = None;
+            match &mut notch.now {
+                _ if notch.fullscreen => {}
+                Now::Expanded { page: Some(Page::Files), close_at, .. } => *close_at = None,
+                _ => {
+                    let page = Some(Page::Files);
+                    notch.show(Now::Expanded { player: false, page, pinned: false, close_at: None })
+                }
+            }
+        })
+    }
+
+    /// They went away, or he let go of them here. Then there is time to see them arrive.
+    pub fn drag_over_ended(&mut self, now: Instant, dropped: bool) -> bool {
+        self.change(now, |notch| {
+            // Windows does not tell about the mouse during a drag.
+            notch.hovered = false;
+            let wait = if dropped { notch.rules.after_drop } else { notch.rules.leave_close };
+            if let Now::Expanded { page: Some(Page::Files), pinned: false, close_at, .. } = &mut notch.now {
+                *close_at = Some(now + wait);
+            }
+        })
+    }
+
     /// Call for every media change, also for pausing and for nothing playing. Shows a song that is
     /// new to him and really playing, and one he starts again after a longer pause. The first call
     /// only says what was already on.
@@ -211,10 +281,10 @@ impl Notch {
             match &mut notch.now {
                 Now::Clock => notch.open_at = Some(now + notch.rules.hover_open),
                 // Resting on a song opens the player. A message stays readable instead.
-                Now::Popup { popup: Popup::Song(_), .. } => {
+                Now::Popup { popup: Popup::Song(_) | Popup::Alert(_), .. } => {
                     notch.open_at = Some(now + notch.rules.hover_open)
                 }
-                Now::Popup { .. } => {}
+                Now::Popup { .. } | Now::Ring => {}
                 Now::Expanded { close_at, .. } => *close_at = None,
             }
         })
@@ -228,7 +298,7 @@ impl Notch {
             notch.hovered = false;
             notch.open_at = None;
             match &mut notch.now {
-                Now::Clock => {}
+                Now::Clock | Now::Ring => {}
                 Now::Popup { until, .. } => *until = (*until).max(now + notch.rules.leave_popup),
                 Now::Expanded { pinned: false, close_at, .. } => {
                     *close_at = Some(now + notch.rules.leave_close)
@@ -247,8 +317,8 @@ impl Notch {
             }
             notch.open_at = None;
             match &mut notch.now {
-                // A click between two rows is a miss.
-                Now::Expanded { page: Some(_), .. } => {}
+                // A click between two rows or next to a button is a miss.
+                Now::Expanded { page: Some(_), .. } | Now::Ring => {}
                 Now::Expanded { pinned: true, .. } => notch.show(Now::Clock),
                 Now::Expanded { player: false, pinned, close_at, .. } => (*pinned, *close_at) = (true, None),
                 _ => notch.show(Now::Expanded { player: false, page: None, pinned: true, close_at: None }),
@@ -335,7 +405,7 @@ impl Notch {
         let over = match &self.now {
             Now::Popup { until, .. } => !self.hovered && *until <= now,
             Now::Expanded { close_at, .. } => close_at.is_some_and(|at| at <= now),
-            Now::Clock => false,
+            Now::Clock | Now::Ring => false,
         };
         if over {
             self.show(Now::Clock);
@@ -347,6 +417,22 @@ impl Notch {
         }
         let stale_after = self.rules.stale_after;
         self.waiting.retain(|waiting| now.saturating_duration_since(waiting.since) < stale_after);
+        self.alerts.retain(|(_, since)| now.saturating_duration_since(*since) < stale_after);
+        let free = match &self.now {
+            Now::Clock => self.open_at.is_none(),
+            Now::Popup { popup, .. } => is_light(popup),
+            Now::Expanded { page, .. } => *page == Some(Page::Timers),
+            Now::Ring => false,
+        };
+        if free && !self.fullscreen && !self.rings.is_empty() {
+            self.show(Now::Ring);
+        }
+        if matches!(self.now, Now::Clock)
+            && self.open_at.is_none()
+            && let Some((alert, _)) = self.alerts.pop_front()
+        {
+            self.pop_up(now, Popup::Alert(alert), self.rules.alert_for);
+        }
         // A pop-up would pull the notch away from a cursor that is about to open it.
         if matches!(self.now, Now::Clock)
             && self.open_at.is_none()
@@ -379,6 +465,37 @@ impl Notch {
         self.waiting.push_back(Waiting { message: new, count: 1, since: now });
         while self.waiting.len() > self.rules.most_waiting.max(1) {
             self.waiting.pop_front();
+        }
+    }
+
+    fn add_alert(&mut self, now: Instant, new: Alert) {
+        if self.fullscreen {
+            return;
+        }
+        let volume = matches!(new, Alert::Volume { .. });
+        let length = if volume { self.rules.volume_for } else { self.rules.alert_for };
+        if let Now::Popup { popup: Popup::Alert(shown), until, .. } = &mut self.now
+            && new.continues(shown)
+        {
+            *shown = new;
+            *until = (*until).max(now + length);
+            self.version += 1;
+            return;
+        }
+        if let Some((waiting, since)) = self.alerts.iter_mut().find(|(known, _)| new.continues(known)) {
+            (*waiting, *since) = (new, now);
+            return;
+        }
+        let free = match &self.now {
+            Now::Clock => self.open_at.is_none(),
+            Now::Popup { popup, .. } => is_light(popup),
+            _ => false,
+        };
+        if free {
+            self.pop_up(now, Popup::Alert(new), length);
+        } else if !volume {
+            // The volume is only worth showing while it changes.
+            self.alerts.push_back((new, now));
         }
     }
 
@@ -420,7 +537,8 @@ impl Notch {
         self.known = Some(Some(song.clone()));
         match self.now {
             // A message matters more, and an open notch already shows the song.
-            Now::Popup { popup: Popup::Message { .. }, .. } | Now::Expanded { .. } => {}
+            Now::Ring | Now::Expanded { .. } => {}
+            Now::Popup { ref popup, .. } if !is_light(popup) => {}
             Now::Clock if self.open_at.is_some() => {}
             _ => self.pop_up(now, Popup::Song(song), self.rules.song_for),
         }
@@ -438,9 +556,18 @@ impl Notch {
     /// Forgets everything that was still going to be shown, so nothing bursts out later.
     fn hush(&mut self) {
         self.waiting.clear();
+        self.alerts.clear();
         if let Some((song, _)) = self.settling.take() {
             self.known = Some(Some(song));
         }
+    }
+}
+
+/// Nothing is lost when something else takes its place.
+fn is_light(popup: &Popup) -> bool {
+    match popup {
+        Popup::Message { .. } | Popup::Alert(Alert::LowBattery { .. }) => false,
+        Popup::Song(_) | Popup::Alert(_) => true,
     }
 }
 
@@ -491,6 +618,9 @@ mod tests {
                 View::Player => "player".into(),
                 View::List(page) => format!("{page:?}"),
                 View::Hidden => "hidden".into(),
+                View::Ring(ring) => format!("ring {}", ring.text.0),
+                View::Popup(Popup::Alert(Alert::Volume { level, .. })) => format!("volume {level}"),
+                View::Popup(Popup::Alert(alert)) => alert.words().0,
                 View::Popup(Popup::Song(song)) => format!("song {}", song.title.0),
                 View::Popup(Popup::Message { message, count }) => {
                     format!("{} {} x{count}", message.chat.0, message.text.0)
@@ -501,6 +631,109 @@ mod tests {
 
     fn song(title: &str) -> Song {
         Song { title: title.into(), artist: "someone".into() }
+    }
+
+    fn volume(level: f32) -> Alert {
+        Alert::Volume { level, muted: false }
+    }
+
+    fn ring(text: &str) -> Ring {
+        Ring { kind: crate::clocks::Kind::Timer, text: text.into(), late: Duration::ZERO }
+    }
+
+    #[test]
+    fn the_volume_stays_while_it_changes() {
+        let mut desk = Desk::new();
+        for step in 0..5 {
+            assert!(desk.notch.alert(desk.now, volume(step as f32)));
+            assert!(!desk.wait(1_000));
+        }
+        assert_eq!(desk.sees(), "volume 4");
+        assert!(desk.wait(500));
+        assert_eq!((desk.sees().as_str(), desk.notch.next_wake()), ("clock", None));
+    }
+
+    #[test]
+    fn the_volume_never_covers_a_message_or_a_low_battery() {
+        let mut desk = Desk::new();
+        desk.message("ann", "hi");
+        desk.notch.alert(desk.now, volume(0.5));
+        desk.notch.alert(desk.now, Alert::LowBattery { percent: 10 });
+        assert_eq!(desk.sees(), "ann hi x1");
+        desk.wait(5_000);
+        desk.notch.alert(desk.now, volume(0.5));
+        assert_eq!(desk.sees(), "Battery is low");
+        desk.wait(4_000);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn nothing_pops_up_in_a_game_or_right_after_it() {
+        let mut desk = Desk::new();
+        desk.notch.set_fullscreen(desk.now, true);
+        desk.notch.alert(desk.now, volume(0.5));
+        desk.notch.alert(desk.now, Alert::LowBattery { percent: 10 });
+        assert!(!desk.notch.drag_over(desk.now));
+        desk.notch.set_fullscreen(desk.now, false);
+        assert_eq!(desk.sees(), "clock");
+    }
+
+    #[test]
+    fn a_timer_rings_until_it_is_answered() {
+        let mut desk = Desk::new();
+        desk.plays("second");
+        desk.wait(400);
+        desk.notch.ring(desk.now, [ring("tea"), ring("eggs")]);
+        desk.wait(600_000);
+        desk.notch.cursor_entered(desk.now);
+        desk.notch.clicked(desk.now);
+        desk.message("ann", "hi");
+        desk.wait(1_000);
+        assert_eq!(desk.sees(), "ring tea");
+        assert_eq!(desk.notch.answer(desk.now), Some(ring("tea")));
+        assert_eq!(desk.sees(), "ring eggs");
+        desk.notch.answer(desk.now);
+        assert_eq!(desk.sees(), "ann hi x1");
+        assert_eq!(desk.notch.answer(desk.now), None);
+    }
+
+    #[test]
+    fn a_timer_waits_for_the_end_of_a_game_and_for_an_open_list() {
+        let mut desk = Desk::new();
+        desk.notch.set_fullscreen(desk.now, true);
+        desk.notch.ring(desk.now, [ring("tea")]);
+        assert_eq!(desk.sees(), "hidden");
+        desk.notch.set_fullscreen(desk.now, false);
+        assert_eq!(desk.sees(), "ring tea");
+        desk.notch.answer(desk.now);
+        desk.notch.clicked(desk.now);
+        desk.notch.open_list(desk.now, Page::Wifi);
+        desk.notch.ring(desk.now, [ring("eggs")]);
+        assert_eq!(desk.sees(), "Wifi");
+        desk.notch.open_list(desk.now, Page::Timers);
+        assert_eq!(desk.sees(), "ring eggs");
+    }
+
+    #[test]
+    fn files_open_their_place_and_it_closes_again() {
+        let mut desk = Desk::new();
+        desk.notch.cursor_entered(desk.now);
+        assert!(desk.notch.drag_over(desk.now));
+        assert!(!desk.notch.drag_over(desk.now));
+        desk.wait(10_000);
+        assert_eq!(desk.sees(), "Files");
+        desk.notch.drag_over_ended(desk.now, false);
+        desk.wait(400);
+        assert_eq!(desk.sees(), "clock");
+        desk.notch.drag_over(desk.now);
+        desk.notch.drag_over_ended(desk.now, true);
+        desk.wait(2_900);
+        desk.notch.cursor_entered(desk.now);
+        desk.wait(10_000);
+        assert_eq!(desk.sees(), "Files");
+        desk.notch.cursor_left(desk.now);
+        desk.wait(400);
+        assert_eq!(desk.sees(), "clock");
     }
 
     #[test]

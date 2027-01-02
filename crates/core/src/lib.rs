@@ -28,6 +28,7 @@ pub mod settings;
 pub mod shelf;
 pub mod start;
 pub mod supervise;
+pub mod timers;
 pub mod tint;
 pub mod weather;
 pub mod widget;

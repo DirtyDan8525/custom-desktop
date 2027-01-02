@@ -4,9 +4,11 @@
 //! Everything is measured from the top left corner of the notch, in units that are `Layout::zoom`
 //! pixels big at 100% scale. The notch itself belongs in the middle of the top edge of the screen.
 
+use crate::alerts::Alert;
 use crate::lists::Page;
 use crate::notch::{Popup, View};
 use crate::notch_style::{Item, NotchStyle};
+use crate::timers;
 
 const EDGE: f32 = 12.0;
 const GAP: f32 = 8.0;
@@ -33,6 +35,17 @@ const ROW: f32 = 40.0;
 const LIST: f32 = 5.5 * ROW;
 const MORE: f32 = 28.0;
 const SWITCH: (f32, f32) = (38.0, 20.0);
+/// The small symbols that lead to pages.
+const TOOL: f32 = 30.0;
+const CHIP: f32 = 28.0;
+const CHIP_GAP: f32 = 5.0;
+/// Where one line can be typed.
+const FIELD: f32 = 32.0;
+/// At the end of a row, to take it away.
+const REMOVE: f32 = 28.0;
+const VOLUME_POPUP: (f32, f32) = (210.0, 34.0);
+/// The two buttons when a timer is over.
+const ANSWER: (f32, f32) = (56.0, 28.0);
 /// How big things are while open. This makes them match the dock: its icons are about as big as the
 /// buttons and the cover.
 const OPEN: f32 = 1.45;
@@ -55,6 +68,10 @@ pub struct Facts {
     /// The temperature, and how full the battery is. `None` if that is not known.
     pub weather_width: Option<f32>,
     pub battery_width: Option<f32>,
+    /// The time that is left on a timer.
+    pub timer_width: Option<f32>,
+    /// How many files lie on the shelf, if there are any.
+    pub files_width: Option<f32>,
     /// Whether the player says how far along the song is.
     pub has_progress: bool,
     /// The wider of the two lines of the pop-up.
@@ -72,7 +89,11 @@ pub struct Facts {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ListFacts {
     pub rows: usize,
+    /// How many of them can be taken away.
+    pub removable: usize,
     pub has_switch: bool,
+    /// Whether there is a last line.
+    pub has_more: bool,
     /// How far down it was scrolled.
     pub offset: f32,
 }
@@ -98,6 +119,12 @@ pub enum Part {
     MusicBars,
     Battery,
     BatteryLevel,
+    Timer,
+    TimerLeft,
+    Files,
+    FileCount,
+    /// A symbol in the quick settings that leads to a page.
+    Tool(Item),
     /// The name of the speakers, above the volumes.
     Speakers,
     /// Opens the settings of Windows.
@@ -110,6 +137,12 @@ pub enum Part {
     /// Says why a list is empty, in the place of its first row.
     Hint,
     Row(usize),
+    /// Takes away the row with this number.
+    Remove(usize),
+    /// Starts one of `timers::PRESETS`.
+    Chip(usize),
+    /// The line to type a timer or a reminder in.
+    Field,
     /// The page in the settings of Windows.
     More,
     /// The app a message came from.
@@ -117,6 +150,10 @@ pub enum Part {
     /// Who a message is from.
     PopupTitle,
     PopupText,
+    /// The whole bar.
+    PopupVolume,
+    Snooze,
+    Stop,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -284,13 +321,14 @@ impl Layout {
         let list = self.list.as_ref()?;
         let stops: Vec<Part> = [Part::Back, Part::ListSwitch]
             .into_iter()
+            .chain((0..timers::PRESETS.len()).map(Part::Chip))
             .filter(|part| self.find(*part).is_some())
-            .chain(list.parts.iter().map(|(part, _)| *part).filter(|part| *part != Part::Hint))
-            .chain([Part::More])
+            .chain(list.parts.iter().map(|(part, _)| *part).filter(|part| is_stop(*part)))
+            .chain([Part::More].into_iter().filter(|part| self.find(*part).is_some()))
             .collect();
         let Some(at) = from.and_then(|from| stops.iter().position(|stop| *stop == from)) else {
             // The first row, and from below the last line.
-            return if down { list.parts.first().map(|(part, _)| *part) } else { Some(Part::More) };
+            return if down { list.parts.first().map(|(part, _)| *part) } else { stops.last().copied() };
         };
         let next = if down { (at + 1).min(stops.len() - 1) } else { at.saturating_sub(1) };
         Some(stops[next])
@@ -306,6 +344,11 @@ impl Layout {
     }
 }
 
+/// Del takes a row away, so the little cross does not need a stop of its own.
+fn is_stop(part: Part) -> bool {
+    !matches!(part, Part::Hint | Part::Remove(_))
+}
+
 pub fn solve(view: &View<'_>, style: &NotchStyle, facts: &Facts) -> Layout {
     let wanted = style.scale as f32 / 100.0;
     let (width, height) = facts.screen;
@@ -314,6 +357,7 @@ pub fn solve(view: &View<'_>, style: &NotchStyle, facts: &Facts) -> Layout {
     let layout = match view {
         View::Hidden => return Layout::default(),
         View::Popup(popup) => Some(pop_up(popup, style, open)),
+        View::Ring(_) => Some(ring(style, open)),
         View::Player => Some(player(style, open)),
         View::Expanded => quick_settings(style, open),
         View::List(page) => Some(list(*page, style, open)),
@@ -356,6 +400,14 @@ fn resting(style: &NotchStyle, (least, height): (f32, f32), facts: &Facts) -> La
             Item::Volume => &[(Part::VolumeIcon, ICON)],
             Item::Weather => match facts.weather_width {
                 Some(width) => &[(Part::Weather, ICON + 2.0), (Part::Temperature, width)],
+                None => &[],
+            },
+            Item::Timers => match facts.timer_width {
+                Some(width) => &[(Part::Timer, ICON), (Part::TimerLeft, width)],
+                None => &[],
+            },
+            Item::Files => match facts.files_width {
+                Some(width) => &[(Part::Files, ICON), (Part::FileCount, width)],
                 None => &[],
             },
             // The cover is there already if the title of the song is.
@@ -405,7 +457,13 @@ fn resting(style: &NotchStyle, (least, height): (f32, f32), facts: &Facts) -> La
         }
         let text = matches!(
             part,
-            Part::Clock | Part::Date | Part::SongTitle | Part::Temperature | Part::BatteryLevel
+            Part::Clock
+                | Part::Date
+                | Part::SongTitle
+                | Part::Temperature
+                | Part::BatteryLevel
+                | Part::TimerLeft
+                | Part::FileCount
         );
         let tall = if text { LINE } else { size }.min(height);
         layout.put(part, x, (height - tall) / 2.0, size, tall);
@@ -420,7 +478,8 @@ fn pop_up(popup: &Popup, style: &NotchStyle, facts: &Facts) -> Layout {
     let wanted = (2.0 * EDGE + icon + GAP + facts.popup_width).clamp(narrowest, widest);
     let width = wanted.min(facts.screen.0);
     let (picture, title, text) = match popup {
-        Popup::Message { .. } => (Part::PopupIcon, Part::PopupTitle, Part::PopupText),
+        Popup::Alert(Alert::Volume { .. }) => return volume(style, facts),
+        Popup::Message { .. } | Popup::Alert(_) => (Part::PopupIcon, Part::PopupTitle, Part::PopupText),
         Popup::Song(_) => (Part::Cover, Part::SongTitle, Part::SongArtist),
     };
     let mut layout = Layout::sized(width, icon + 2.0 * GAP, style);
@@ -429,6 +488,38 @@ fn pop_up(popup: &Popup, style: &NotchStyle, facts: &Facts) -> Layout {
     layout.put(picture, EDGE, GAP, icon, icon);
     layout.put(title, x, GAP, room, LINE);
     layout.put(text, x, GAP + LINE, room, LINE);
+    layout
+}
+
+/// One slim line: a symbol, a bar and a number.
+fn volume(style: &NotchStyle, facts: &Facts) -> Layout {
+    const NUMBER: f32 = 24.0;
+    let (width, height) = (VOLUME_POPUP.0.min(facts.screen.0), VOLUME_POPUP.1);
+    let mut layout = Layout::sized(width, height, style);
+    let bar = EDGE + ICON + GAP;
+    let number = width - EDGE - NUMBER;
+    layout.put(Part::PopupIcon, EDGE, (height - ICON) / 2.0, ICON, ICON);
+    layout.put(Part::PopupVolume, bar, (height - BAR) / 2.0, number - GAP - bar, BAR);
+    layout.put(Part::PopupText, number, (height - LINE) / 2.0, NUMBER, LINE);
+    layout
+}
+
+fn ring(style: &NotchStyle, facts: &Facts) -> Layout {
+    let icon = 2.0 * LINE;
+    let (wide, tall) = ANSWER;
+    let others = 2.0 * EDGE + icon + 2.0 * (GAP + wide) + GAP;
+    let (narrowest, widest) = POPUP_WIDTH;
+    let wanted = others + facts.popup_width.clamp(narrowest - 120.0, widest - 180.0);
+    let width = wanted.min(facts.screen.0);
+    let mut layout = Layout::sized(width, icon + 2.0 * GAP, style);
+    let x = EDGE + icon + GAP;
+    let room = (width - others).max(0.0);
+    layout.put(Part::PopupIcon, EDGE, GAP, icon, icon);
+    layout.put(Part::PopupTitle, x, GAP, room, LINE);
+    layout.put(Part::PopupText, x, GAP + LINE, room, LINE);
+    let y = GAP + (icon - tall) / 2.0;
+    layout.put(Part::Snooze, width - EDGE - 2.0 * wide - GAP, y, wide, tall);
+    layout.put(Part::Stop, width - EDGE - wide, y, wide, tall);
     layout
 }
 
@@ -466,7 +557,12 @@ fn list(page: Page, style: &NotchStyle, facts: &Facts) -> Layout {
     let mut parts = Vec::new();
     let mut height = 0.0;
     for row in 0..facts.list.rows {
-        parts.push((Part::Row(row), Rect::new(EDGE, height, full, ROW)));
+        let remove = if row < facts.list.removable { REMOVE } else { 0.0 };
+        parts.push((Part::Row(row), Rect::new(EDGE, height, full - remove, ROW)));
+        if remove > 0.0 {
+            let place = Rect::new(EDGE + full - remove, height + (ROW - remove) / 2.0, remove, remove);
+            parts.push((Part::Remove(row), place));
+        }
         height += ROW;
     }
     if apps > 0 {
@@ -480,8 +576,10 @@ fn list(page: Page, style: &NotchStyle, facts: &Facts) -> Layout {
         parts.push((Part::Hint, Rect::new(EDGE, 0.0, full, ROW)));
         height = ROW;
     }
-    let top = EDGE + HEAD + GAP;
-    let others = top + GAP + MORE + GAP;
+    let entry = EDGE + HEAD + GAP;
+    let top = if page == Page::Timers { entry + CHIP + GAP + FIELD + GAP } else { entry };
+    let last = if facts.list.has_more { GAP + MORE + GAP } else { EDGE };
+    let others = top + last;
     let visible = height.min(LIST).min((facts.screen.1 - others).max(0.0));
 
     let mut layout = Layout::sized(width, others + visible, style);
@@ -493,7 +591,18 @@ fn list(page: Page, style: &NotchStyle, facts: &Facts) -> Layout {
         let (wide, tall) = SWITCH;
         layout.put(Part::ListSwitch, width - EDGE - wide, EDGE + (HEAD - tall) / 2.0, wide, tall);
     }
-    layout.put(Part::More, EDGE, top + visible + GAP, full, MORE);
+    if page == Page::Timers {
+        let count = timers::PRESETS.len() as f32;
+        let chip = (full - CHIP_GAP * (count - 1.0)) / count;
+        for index in 0..timers::PRESETS.len() {
+            let x = EDGE + index as f32 * (chip + CHIP_GAP);
+            layout.put(Part::Chip(index), x, entry, chip, CHIP);
+        }
+        layout.put(Part::Field, EDGE, entry + CHIP + GAP, full, FIELD);
+    }
+    if facts.list.has_more {
+        layout.put(Part::More, EDGE, top + visible + GAP, full, MORE);
+    }
     let mut list =
         Scroller { area: Rect::new(EDGE, top, full, visible), height, offset: facts.list.offset, parts };
     list.offset = list.offset.clamp(0.0, list.end());
@@ -510,6 +619,8 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
     let mut bottom = EDGE;
     // The row that still has room for a second small block: its number in `parts`, and its height.
     let mut half: Option<(usize, f32)> = None;
+    let tools: Vec<Item> = style.expanded.iter().filter(|item| is_tool(*item)).collect();
+    let mut tools_done = false;
 
     for item in style.expanded.iter() {
         let height = match item {
@@ -517,6 +628,7 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
             Item::Wifi if facts.has_wifi => TOGGLE,
             Item::Bluetooth if facts.has_bluetooth => TOGGLE,
             Item::NowPlaying if facts.song_width.is_some() => COVER,
+            _ if is_tool(item) && !tools_done => TOOL,
             Item::Volume if facts.apps > 0 || facts.has_speakers => {
                 (facts.apps.min(MOST_APPS) + usize::from(facts.has_speakers)) as f32 * VOLUME_ROW
             }
@@ -548,6 +660,16 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
         match (small, item) {
             (Some(part), _) => layout.put(part, EDGE, y, full, height),
             (None, Item::NowPlaying) => song(&mut layout, y, width, facts),
+            // All of them share one row, where the first of them is.
+            _ if is_tool(item) => {
+                tools_done = true;
+                let count = tools.len() as f32;
+                let wide = (full - GAP * (count - 1.0)) / count;
+                for (index, tool) in tools.iter().enumerate() {
+                    let x = EDGE + index as f32 * (wide + GAP);
+                    layout.put(Part::Tool(*tool), x, y, wide, TOOL);
+                }
+            }
             _ => {
                 let mut y = y;
                 if facts.has_speakers {
@@ -569,6 +691,10 @@ fn quick_settings(style: &NotchStyle, facts: &Facts) -> Option<Layout> {
         bottom += GEAR + GAP;
     }
     Some(Layout { parts: layout.parts, ..Layout::sized(width, bottom + EDGE, style) })
+}
+
+fn is_tool(item: Item) -> bool {
+    matches!(item, Item::Timers | Item::Files)
 }
 
 /// Goes in the top right corner, next to the clock or the date. If neither is up there, everything
@@ -604,6 +730,7 @@ fn add_gear(parts: &mut Vec<(Part, Rect)>, width: f32, height: f32, facts: &Fact
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clocks::{Kind, Ring};
     use crate::notch::Song;
     use crate::notch_style::Items;
 
@@ -616,13 +743,15 @@ mod tests {
             playing: true,
             weather_width: None,
             battery_width: Some(30.0),
+            timer_width: None,
+            files_width: None,
             has_progress: true,
             popup_width: 150.0,
             has_wifi: true,
             has_bluetooth: true,
             apps: 3,
             has_speakers: true,
-            list: ListFacts { rows: 3, has_switch: true, offset: 0.0 },
+            list: ListFacts { rows: 3, removable: 0, has_switch: true, has_more: true, offset: 0.0 },
         }
     }
 
@@ -792,6 +921,16 @@ mod tests {
     }
 
     #[test]
+    fn the_symbols_share_one_row_wherever_they_are_in_the_list() {
+        let items = [Item::Files, Item::Wifi, Item::Timers];
+        let layout = solve(&View::Expanded, &with(&[], &items), &facts());
+        let all = [Part::Tool(Item::Files), Part::Tool(Item::Timers), Part::Wifi, Part::Settings];
+        assert_eq!(parts(&layout), all);
+        assert_eq!(layout.parts[0].1.y, layout.parts[1].1.y);
+        check(&layout);
+    }
+
+    #[test]
     fn the_settings_are_always_in_the_top_right_corner() {
         let gear = |items: &[Item]| {
             let layout = solve(&View::Expanded, &with(&[], items), &facts());
@@ -827,7 +966,7 @@ mod tests {
 
     #[test]
     fn a_long_list_scrolls_and_keeps_its_first_and_last_line() {
-        let with = |rows, offset| Facts { list: ListFacts { rows, has_switch: true, offset }, ..facts() };
+        let with = |rows, offset| Facts { list: ListFacts { rows, offset, ..facts().list }, ..facts() };
         let solve =
             |rows, offset| solve(&View::List(Page::Wifi), &NotchStyle::default(), &with(rows, offset));
         let (short, long) = (solve(2, 0.0), solve(30, 99_999.0));
@@ -861,6 +1000,13 @@ mod tests {
         let all = [Part::Back, Part::ListSwitch, Part::Row(0), Part::Row(1), Part::Row(2), Part::More];
         assert_eq!(seen, all);
         assert_eq!(layout.step(Some(Part::Back), false), Some(Part::Back));
+        let list = ListFacts { rows: 2, removable: 2, has_switch: false, has_more: false, offset: 0.0 };
+        let timers = solve(&View::List(Page::Timers), &NotchStyle::default(), &Facts { list, ..facts() });
+        assert_eq!(timers.step(Some(Part::Chip(5)), true), Some(Part::Row(0)));
+        assert_eq!(
+            (timers.step(Some(Part::Row(0)), true), timers.step(None, false)),
+            (Some(Part::Row(1)), Some(Part::Row(1)))
+        );
         assert_eq!(solve(&View::Expanded, &NotchStyle::default(), &facts()).step(None, true), None);
     }
 
@@ -879,6 +1025,7 @@ mod tests {
     #[test]
     fn nothing_ever_overlaps_or_sticks_out() {
         let popup = song_popup();
+        let ring = Ring { kind: Kind::Timer, text: "tea".into(), late: Default::default() };
         for start in 0..Item::ALL.len() {
             for count in 0..=Item::ALL.len() {
                 let items: Vec<_> = Item::ALL.into_iter().cycle().skip(start).take(count).collect();
@@ -888,9 +1035,22 @@ mod tests {
                         [((3840.0, 2160.0), 64), ((800.0, 600.0), 32), ((240.0, 200.0), 20)]
                     {
                         let style = NotchStyle { height, ..with(&items, &items) };
-                        let facts = Facts { screen, apps: 40, ..facts() };
-                        let list = View::List(Page::Sound);
-                        for view in [View::Clock, View::Popup(&popup), View::Player, View::Expanded, list] {
+                        let list = ListFacts { rows: 9, removable: 8, has_more: false, ..facts().list };
+                        let (timer_width, files_width) = (Some(40.0), Some(8.0));
+                        let facts = Facts { screen, apps: 40, list, timer_width, files_width, ..facts() };
+                        let volume = Popup::Alert(Alert::Volume { level: 0.5, muted: false });
+                        let views = [
+                            View::Clock,
+                            View::Popup(&popup),
+                            View::Popup(&volume),
+                            View::Ring(&ring),
+                            View::Player,
+                            View::Expanded,
+                            View::List(Page::Sound),
+                            View::List(Page::Timers),
+                            View::List(Page::Files),
+                        ];
+                        for view in views {
                             let layout = solve(&view, &style, &facts);
                             check(&layout);
                             let fits = |size: f32, room: f32| size * layout.zoom <= room + 0.01;

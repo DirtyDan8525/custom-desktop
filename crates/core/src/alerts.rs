@@ -34,6 +34,36 @@ pub enum Alert {
     },
 }
 
+impl Alert {
+    /// The two lines of the pop-up. The volume is drawn instead.
+    pub fn words(&self) -> (String, String) {
+        let percent = |percent: &Option<u8>| percent.map_or(String::new(), |percent| format!("{percent}%"));
+        match self {
+            Self::Volume { .. } => Default::default(),
+            Self::Connected(device) => {
+                let battery = device.percent.map_or(String::new(), |percent| format!(", {percent}%"));
+                (device.name.clone(), format!("Connected{battery}"))
+            }
+            Self::Charger { plugged_in: true, percent: level } => ("Charging".into(), percent(level)),
+            Self::Charger { percent: level, .. } => ("On battery".into(), percent(level)),
+            Self::LowBattery { percent } => ("Battery is low".into(), format!("{percent}% left")),
+        }
+    }
+
+    /// Whether this is only a newer word about the same thing.
+    pub fn continues(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Connected(new), Self::Connected(old)) => new.id == old.id,
+            (
+                Self::LowBattery { .. } | Self::Charger { .. },
+                Self::LowBattery { .. } | Self::Charger { .. },
+            ) => true,
+            (Self::Volume { .. }, Self::Volume { .. }) => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Power {
     pub plugged_in: bool,

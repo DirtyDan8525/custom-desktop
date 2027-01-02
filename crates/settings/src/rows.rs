@@ -103,6 +103,13 @@ pub const PAGES: &[Page] = &[
                 ),
                 row("notch.popup_seconds", "Messages stay for", "", Number { low: 1, high: 30, unit: "s" }),
             ],
+            &[
+                row("notch.popup_volume", "Show when the volume changes", "", Toggle),
+                row("notch.popup_bluetooth", "Show when a Bluetooth device connects", "", Toggle),
+                row("notch.popup_charger", "Show when the charger is plugged in or out", "", Toggle),
+                row("notch.popup_low_battery", "Show when the battery is low", "", Toggle),
+                row("notch.timer_sound", "Play a sound when a timer is done", "", Toggle),
+            ],
         ],
     },
     Page {
@@ -125,13 +132,15 @@ pub const PAGES: &[Page] = &[
 ];
 
 /// The names in the settings file and in the window.
-pub const NOTCH_ITEMS: [(&str, &str); 9] = [
+pub const NOTCH_ITEMS: [(&str, &str); 11] = [
     ("clock", "Clock"),
     ("date", "Date"),
     ("now-playing", "Song"),
     ("wifi", "Wi-Fi"),
     ("bluetooth", "Bluetooth"),
     ("volume", "Volume"),
+    ("timers", "Timer"),
+    ("files", "Files"),
     ("weather", "Weather"),
     ("music", "Music"),
     ("battery", "Battery"),
@@ -139,7 +148,7 @@ pub const NOTCH_ITEMS: [(&str, &str); 9] = [
 
 /// The first few can be everywhere. The others are only for the notch at rest.
 pub fn offered(key: &str) -> &'static [(&'static str, &'static str)] {
-    if key == "notch.resting" { &NOTCH_ITEMS } else { &NOTCH_ITEMS[..6] }
+    if key == "notch.resting" { &NOTCH_ITEMS } else { &NOTCH_ITEMS[..8] }
 }
 
 /// Good behind white icons, so all of them are dark.

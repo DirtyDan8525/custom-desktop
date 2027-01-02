@@ -1,15 +1,20 @@
 //! The lists inside the open notch: Bluetooth devices, Wi-Fi networks and speakers. This decides
 //! what each row says and what a click on it does. No drawing and no Windows in here.
 
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::clocks::Id;
 use crate::private::Private;
+use crate::shelf::{Shelf, State};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Page {
     Bluetooth,
     Wifi,
     Sound,
+    Timers,
+    Files,
 }
 
 pub const BLUETOOTH_SETTINGS: &str = "ms-settings:bluetooth";
@@ -127,6 +132,8 @@ pub enum Icon {
     Wifi(u8),
     Add,
     Info,
+    /// The picture that Windows has for a file.
+    File,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,6 +150,11 @@ pub enum Action {
     },
     Leave,
     Speaker(String),
+    /// Pauses it, or goes on.
+    Timer(Id),
+    Stopwatch,
+    /// Shows it in its folder.
+    Show(PathBuf),
     /// Something only Windows can do, at this address.
     Windows(&'static str),
 }
@@ -179,9 +191,13 @@ pub struct List {
     /// Whether it is on, for what can be switched.
     pub switch: Option<bool>,
     pub rows: Vec<Row>,
+    /// How many rows, from the top, can be taken away.
+    pub removable: usize,
     /// Instead of rows.
     pub hint: Option<&'static str>,
+    /// The last line. Empty if there is none.
     pub more: &'static str,
+    /// Empty if it is not a page of Windows.
     pub more_at: &'static str,
 }
 
@@ -191,6 +207,7 @@ pub fn bluetooth(on: Option<bool>, devices: Option<&[Device]>, attempt: Option<&
         title: "Bluetooth",
         switch: Some(on == Some(true)),
         rows: Vec::new(),
+        removable: 0,
         hint: None,
         more: "More Bluetooth settings",
         more_at: BLUETOOTH_SETTINGS,
@@ -248,6 +265,7 @@ pub fn wifi(
         title: "Wi-Fi",
         switch: Some(on == Some(true)),
         rows: Vec::new(),
+        removable: 0,
         hint: None,
         more: "More Wi-Fi settings",
         more_at: WIFI_SETTINGS,
@@ -352,9 +370,42 @@ pub fn sound(speakers: &[Speaker], apps: usize) -> List {
         title: "Sound",
         switch: None,
         rows: rows.collect(),
+        removable: 0,
         hint: (speakers.is_empty() && apps == 0).then_some("No speakers found"),
         more: "More sound settings",
         more_at: SOUND_SETTINGS,
+    }
+}
+
+/// What lies on the shelf. Dragged out by the window.
+pub fn files(shelf: &Shelf) -> List {
+    let rows = shelf.items().iter().map(|item| {
+        let folder = item.path.parent().and_then(Path::file_name).map(|name| name.to_string_lossy());
+        let note = match item.state {
+            State::Here => folder.unwrap_or_default().into_owned(),
+            State::Away => "Its drive is not connected".into(),
+            State::Gone => "Not there any more".into(),
+        };
+        let here = item.state == State::Here;
+        Row {
+            icon: Icon::File,
+            title: Private(item.path.file_name().unwrap_or(item.path.as_os_str()).to_string_lossy().into()),
+            note: Private(note),
+            on: here,
+            locked: false,
+            percent: None,
+            action: if here { Action::Show(item.path.clone()) } else { Action::Nothing },
+        }
+    });
+    let empty = shelf.items().is_empty();
+    List {
+        title: "Files",
+        switch: None,
+        rows: rows.collect(),
+        removable: shelf.items().len(),
+        hint: empty.then_some("Drag files here to keep them at hand"),
+        more: if empty { "" } else { "Clear the list" },
+        more_at: "",
     }
 }
 
@@ -400,6 +451,19 @@ pub fn merge(seen: impl IntoIterator<Item = Network>) -> Vec<Network> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shelf::Found;
+
+    #[test]
+    fn only_files_that_are_there_do_something() {
+        let mut shelf = Shelf::default();
+        assert_eq!((files(&shelf).hint.is_some(), files(&shelf).more), (true, ""));
+        shelf.add([("/a/one.txt".into(), None), ("/b/two.txt".into(), None)]);
+        shelf.check(|item| if item.path.ends_with("two.txt") { Found::Nothing } else { Found::Here(None) });
+        let list = files(&shelf);
+        assert_eq!(shown(&list), [("one.txt", "a"), ("two.txt", "Not there any more")]);
+        assert_eq!(list.rows[0].action, Action::Show("/a/one.txt".into()));
+        assert_eq!((&list.rows[1].action, list.removable), (&Action::Nothing, 2));
+    }
 
     fn device(id: u128, name: &str, connected: bool, can_connect: bool) -> Device {
         Device { id, name: name.into(), kind: "headphones", connected, percent: Some(40), can_connect }

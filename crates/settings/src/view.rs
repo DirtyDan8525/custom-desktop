@@ -152,8 +152,9 @@ impl View {
         };
         let shown = items(settings, "notch.resting");
         let music = shown.contains(&"music");
-        // The preview pretends that something plays.
-        let names = shown.into_iter().filter(|name| !(music && *name == "battery")).map(Into::into);
+        // The preview pretends that something plays, and that no timer runs and no file is held.
+        let hidden = |name: &str| (music && name == "battery") || ["timers", "files"].contains(&name);
+        let names = shown.into_iter().filter(|name| !hidden(name)).map(Into::into);
         let font = self.font_index(&look.font);
         Scene {
             font: if font == 0 {

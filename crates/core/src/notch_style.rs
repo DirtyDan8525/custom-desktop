@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::alerts::Alert;
 use crate::notch::Rules;
 
 /// Something the notch can contain. In the settings file these are names like `"now-playing"`.
@@ -18,6 +19,10 @@ pub enum Item {
     Bluetooth,
     /// The volume of each app. While resting, only an icon.
     Volume,
+    /// Opens the timers. While resting, the time that is left.
+    Timers,
+    /// Opens the file shelf. While resting, how many files lie on it.
+    Files,
     /// The next three are only for resting. The weather right now, once a place is set.
     Weather,
     /// Moving bars and a tiny cover, only while music plays.
@@ -28,13 +33,15 @@ pub enum Item {
 
 impl Item {
     /// Everything that can be added, for a list to choose from.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Clock,
         Self::Date,
         Self::NowPlaying,
         Self::Wifi,
         Self::Bluetooth,
         Self::Volume,
+        Self::Timers,
+        Self::Files,
         Self::Weather,
         Self::Music,
         Self::Battery,
@@ -121,6 +128,13 @@ pub struct NotchStyle {
     pub popup_seconds: u32,
     /// Hovering while music plays shows a small player instead of the quick settings.
     pub player_on_hover: bool,
+    /// Small pop-ups for what happens to the PC.
+    pub popup_volume: bool,
+    pub popup_bluetooth: bool,
+    pub popup_charger: bool,
+    pub popup_low_battery: bool,
+    /// Play the reminder sound of Windows when a timer is over.
+    pub timer_sound: bool,
     /// What is always visible, left to right.
     pub resting: Items,
     /// What the quick settings show, top to bottom.
@@ -137,7 +151,19 @@ impl Default for NotchStyle {
             corner_radius: 14,
             popup_seconds: 5,
             player_on_hover: true,
-            resting: Items::new([Item::Weather, Item::Clock, Item::Music, Item::Battery]),
+            popup_volume: true,
+            popup_bluetooth: true,
+            popup_charger: true,
+            popup_low_battery: true,
+            timer_sound: true,
+            resting: Items::new([
+                Item::Weather,
+                Item::Timers,
+                Item::Clock,
+                Item::Files,
+                Item::Music,
+                Item::Battery,
+            ]),
             expanded: Items::new([
                 Item::Date,
                 Item::Clock,
@@ -145,12 +171,32 @@ impl Default for NotchStyle {
                 Item::Bluetooth,
                 Item::NowPlaying,
                 Item::Volume,
+                Item::Timers,
+                Item::Files,
             ]),
         }
     }
 }
 
 impl NotchStyle {
+    /// Whether he wants to see this one.
+    pub fn shows(&self, alert: &Alert) -> bool {
+        match alert {
+            Alert::Volume { .. } => self.popup_volume,
+            Alert::Connected(_) => self.popup_bluetooth,
+            Alert::Charger { .. } => self.popup_charger,
+            Alert::LowBattery { .. } => self.popup_low_battery,
+        }
+    }
+
+    pub fn has_popups(&self) -> bool {
+        self.popup_volume || self.popup_bluetooth || self.popup_charger || self.popup_low_battery
+    }
+
+    pub fn has(&self, item: Item) -> bool {
+        self.resting.contains(item) || self.expanded.contains(item)
+    }
+
     pub fn rules(&self) -> Rules {
         let message_for = Duration::from_secs(self.popup_seconds.max(1).into());
         Rules {
@@ -185,7 +231,7 @@ mod tests {
 
     #[test]
     fn the_clock_has_company_by_default() {
-        let items = [Item::Weather, Item::Clock, Item::Music, Item::Battery];
+        let items = [Item::Weather, Item::Timers, Item::Clock, Item::Files, Item::Music, Item::Battery];
         assert_eq!(parse("").resting, Items::new(items));
         assert_eq!(parse("").rules(), Rules::default());
     }

@@ -67,7 +67,7 @@ pub struct Dock {
 }
 
 /// Goes up when a default changes that is already saved in everybody's file.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 impl Default for Settings {
     fn default() -> Self {
@@ -150,8 +150,16 @@ impl Settings {
                     settings.notch.width = NotchStyle::default().width;
                 }
             }
-            if settings.notch.resting == Items::new([Item::Clock]) {
-                settings.notch.resting = NotchStyle::default().resting;
+            let (notch, new) = (&mut settings.notch, NotchStyle::default());
+            let before = [Item::Weather, Item::Clock, Item::Music, Item::Battery];
+            let clock_only = settings.version < 3 && notch.resting == Items::new([Item::Clock]);
+            if clock_only || notch.resting == Items::new(before) {
+                notch.resting = new.resting;
+            }
+            let before =
+                [Item::Date, Item::Clock, Item::Wifi, Item::Bluetooth, Item::NowPlaying, Item::Volume];
+            if notch.expanded == Items::new(before) {
+                notch.expanded = new.expanded;
             }
         }
         settings.version = VERSION.max(settings.version);
@@ -256,6 +264,16 @@ mod tests {
         assert_eq!(newer("version = 2").dock.icon_size, 44);
         assert!(newer("version = 2").notch.resting.contains(Item::Music));
         assert_eq!(newer("version = 3").notch.resting, Items::new([Item::Clock]));
+    }
+
+    #[test]
+    fn timers_and_files_join_a_notch_that_was_never_changed() {
+        let old = "version = 3\n[dock]\npins_imported = true\n[notch]\n\
+            resting = ['weather', 'clock', 'music', 'battery']\n\
+            expanded = ['date', 'clock', 'wifi', 'bluetooth', 'now-playing', 'volume']\n";
+        assert_eq!(Settings::parse(old).unwrap().notch, NotchStyle::default());
+        let own = Settings::parse(&old.replace("'date', ", "").replace("'music', ", "")).unwrap().notch;
+        assert!(!own.has(Item::Timers) && !own.has(Item::Files));
     }
 
     #[test]

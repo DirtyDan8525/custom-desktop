@@ -120,6 +120,8 @@ impl Stopwatch {
 pub enum Kind {
     Timer,
     Reminder,
+    /// Never rings.
+    Stopwatch,
 }
 
 /// Something that is due. Show it until it is clicked away.
